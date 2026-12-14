@@ -41,8 +41,15 @@ class Command(BaseCommand):
             action='store_true',
             help='Skip US Census Batch Geocoder and run Nominatim fallback directly.',
         )
+        parser.add_argument(
+            '--states',
+            type=str,
+            default=None,
+            help='Comma-separated 2-letter state codes to filter (e.g. PA,OH,CA).',
+        )
 
     def handle(self, *args, **options):
+        states = options['states'].split(',') if options['states'] else None
         report = geocode_stations(
             retry_failed=options['retry_failed'],
             limit=options['limit'],
@@ -50,6 +57,7 @@ class Command(BaseCommand):
             use_nominatim_fallback=not options['no_nominatim'],
             nominatim_limit=options['nominatim_limit'],
             skip_census=options['nominatim_only'],
+            states=states,
         )
 
         total_db = FuelStation.objects.count()

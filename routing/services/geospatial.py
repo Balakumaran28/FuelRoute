@@ -10,6 +10,7 @@ from typing import Iterable
 import numpy as np
 
 from routing.models import FuelStation
+from routing.services.station_geocoder import US_STATES
 
 EARTH_RADIUS_MILES = 3958.7613
 MILES_PER_DEG_LAT = 69.0
@@ -133,6 +134,7 @@ def find_corridor_stations(
         station_list = list(
             FuelStation.objects.filter(
                 geocoding_status=FuelStation.GeocodingStatus.SUCCESS,
+                state__in=US_STATES,
                 latitude__gte=min_lat,
                 latitude__lte=max_lat,
                 longitude__gte=min_lon,

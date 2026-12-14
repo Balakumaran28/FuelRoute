@@ -88,3 +88,33 @@ class GeospatialTests(TestCase):
             stations=[s1, s1, s2],
         )
         self.assertEqual([c.opis_truckstop_id for c in candidates], [11, 10])
+
+    def test_canadian_stations_excluded_from_db_corridor_query(self):
+        FuelStation.objects.create(
+            opis_truckstop_id=9991,
+            truckstop_name='CANADIAN STOP',
+            address='HWY 1',
+            city='Windsor',
+            state='ON',
+            retail_price=Decimal('3.50'),
+            latitude=40.0,
+            longitude=-78.0,
+            geocoding_status=FuelStation.GeocodingStatus.SUCCESS,
+            geocoding_source='test',
+        )
+        FuelStation.objects.create(
+            opis_truckstop_id=9992,
+            truckstop_name='US STOP',
+            address='I-80',
+            city='Test',
+            state='PA',
+            retail_price=Decimal('3.50'),
+            latitude=40.0,
+            longitude=-78.0,
+            geocoding_status=FuelStation.GeocodingStatus.SUCCESS,
+            geocoding_source='test',
+        )
+        candidates = find_corridor_stations(self.route_coords, corridor_miles=10.0)
+        ids = [c.opis_truckstop_id for c in candidates]
+        self.assertIn(9992, ids)
+        self.assertNotIn(9991, ids)

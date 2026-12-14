@@ -7,7 +7,6 @@ import io
 import logging
 import time
 from dataclasses import dataclass
-from typing import Iterable
 
 import requests
 from django.conf import settings
@@ -47,13 +46,14 @@ def _geocode_census_batch(
     stations: list[FuelStation],
     *,
     session: requests.Session | None = None,
-) -> dict[int, tuple[float, float]]:
+    max_retries: int = 2,
+) -> tuple[dict[int, tuple[float, float]], bool]:
     """
-    Submit up to 1,000 US stations to the US Census Batch Geocoder.
-    Returns mapping of {station.id: (lat, lon)} for matched stations.
+    Submit up to 1,000 US stations to the US Census Batch Geocoder with retries.
+    Returns ({station.id: (lat, lon)}, request_succeeded).
     """
     if not stations:
-        return {}
+        return {}, True
 
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -69,20 +69,33 @@ def _geocode_census_batch(
     )
     timeout = getattr(settings, 'CENSUS_TIMEOUT_SECONDS', 60)
 
-    try:
-        resp = client.post(
-            url,
-            files={'addressFile': ('stations.csv', csv_bytes, 'text/csv')},
-            data={'benchmark': 'Public_AR_Current'},
-            timeout=timeout,
-        )
-        resp.raise_for_status()
-    except requests.RequestException as exc:
-        logger.warning("US Census Batch Geocoder request failed: %s", exc)
-        return {}
+    resp_text: str | None = None
+    for attempt in range(max_retries + 1):
+        try:
+            resp = client.post(
+                url,
+                files={'addressFile': ('stations.csv', csv_bytes, 'text/csv')},
+                data={'benchmark': 'Public_AR_Current'},
+                timeout=timeout,
+            )
+            resp.raise_for_status()
+            resp_text = resp.text
+            break
+        except requests.RequestException as exc:
+            logger.warning(
+                "US Census Batch Geocoder attempt %d/%d failed: %s",
+                attempt + 1,
+                max_retries + 1,
+                exc,
+            )
+            if attempt < max_retries:
+                time.sleep(2.0 * (attempt + 1))
+
+    if resp_text is None:
+        return {}, False
 
     matched: dict[int, tuple[float, float]] = {}
-    reader = csv.reader(io.StringIO(resp.text))
+    reader = csv.reader(io.StringIO(resp_text))
     for row in reader:
         if len(row) < 6:
             continue
@@ -90,8 +103,7 @@ def _geocode_census_batch(
             st_id = int(row[0].strip())
         except ValueError:
             continue
-        match_status = row[2].strip()
-        if match_status != 'Match':
+        if row[2].strip() != 'Match':
             continue
         coords_str = row[5].strip()
         if ',' not in coords_str:
@@ -105,7 +117,7 @@ def _geocode_census_batch(
         except ValueError:
             continue
 
-    return matched
+    return matched, True
 
 
 class _NominatimRateLimiter:
@@ -127,39 +139,67 @@ def _query_nominatim(
     *,
     session: requests.Session,
     limiter: _NominatimRateLimiter,
+    max_retries: int = 2,
 ) -> tuple[float, float] | None:
-    limiter.wait()
     url = getattr(settings, 'NOMINATIM_BASE_URL', 'https://nominatim.openstreetmap.org/search')
     user_agent = getattr(settings, 'NOMINATIM_USER_AGENT', 'FuelRoute/1.0')
     timeout = getattr(settings, 'NOMINATIM_TIMEOUT_SECONDS', 10)
-    try:
-        resp = session.get(
-            url,
-            params={'q': query, 'format': 'json', 'countrycodes': 'us', 'limit': 1},
-            headers={'User-Agent': user_agent},
-            timeout=timeout,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        if not isinstance(data, list) or not data:
+
+    for attempt in range(max_retries + 1):
+        limiter.wait()
+        try:
+            resp = session.get(
+                url,
+                params={'q': query, 'format': 'json', 'countrycodes': 'us', 'limit': 1},
+                headers={'User-Agent': user_agent},
+                timeout=timeout,
+            )
+            if resp.status_code == 429:
+                time.sleep(3.0 * (attempt + 1))
+                continue
+            resp.raise_for_status()
+            data = resp.json()
+            if not isinstance(data, list) or not data:
+                return None
+            lat = float(data[0]['lat'])
+            lon = float(data[0]['lon'])
+            if _valid_coords(lat, lon):
+                return (lat, lon)
             return None
-        lat = float(data[0]['lat'])
-        lon = float(data[0]['lon'])
-        if _valid_coords(lat, lon):
-            return (lat, lon)
-    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
-        logger.debug("Nominatim query failed for '%s': %s", query, exc)
+        except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+            logger.debug("Nominatim attempt %d failed for '%s': %s", attempt + 1, query, exc)
+            if attempt < max_retries:
+                time.sleep(1.5 * (attempt + 1))
     return None
+
+
+def _persist_station_batch(stations: list[FuelStation]) -> None:
+    if not stations:
+        return
+    close_old_connections()
+    FuelStation.objects.bulk_update(
+        stations,
+        [
+            'latitude',
+            'longitude',
+            'geocoding_status',
+            'geocoding_source',
+            'geocoding_error',
+            'geocoded_at',
+        ],
+        batch_size=250,
+    )
 
 
 def geocode_stations(
     *,
     retry_failed: bool = False,
     limit: int | None = None,
-    batch_size: int = 150,
+    batch_size: int = 100,
     use_nominatim_fallback: bool = True,
     nominatim_limit: int | None = None,
     skip_census: bool = False,
+    states: list[str] | None = None,
     session: requests.Session | None = None,
 ) -> GeocodeReport:
     """
@@ -167,15 +207,19 @@ def geocode_stations(
 
     Strategy:
     1. Non-US states/provinces are marked failed with a clear reason.
-    2. US stations are submitted in batches to the US Census Batch Geocoder.
-    3. Unmatched US stations can fall back to rate-limited Nominatim
-       (full address first, then city+state with in-run city caching).
+    2. US stations are submitted in controlled batches to the US Census Batch Geocoder.
+    3. Unmatched US stations fall back to rate-limited Nominatim (city+state) with
+       in-run city caching and periodic DB persistence.
     """
     statuses = [FuelStation.GeocodingStatus.PENDING]
     if retry_failed:
         statuses.append(FuelStation.GeocodingStatus.FAILED)
 
     qs = FuelStation.objects.filter(geocoding_status__in=statuses).order_by('opis_truckstop_id')
+    if states:
+        norm_states = [s.strip().upper() for s in states if s.strip()]
+        if norm_states:
+            qs = qs.filter(state__in=norm_states)
     if limit is not None and limit > 0:
         qs = qs[:limit]
 
@@ -201,20 +245,16 @@ def geocode_stations(
             report.skipped_non_us += 1
             report.failed += 1
 
-    if non_us_stations:
-        FuelStation.objects.bulk_update(
-            non_us_stations,
-            ['geocoding_status', 'geocoding_source', 'geocoding_error', 'geocoded_at'],
-            batch_size=500,
-        )
+    _persist_station_batch(non_us_stations)
 
     unmatched_us: list[FuelStation] = []
     if skip_census:
         unmatched_us = list(us_stations)
     else:
-        for i in range(0, len(us_stations), batch_size):
+        total_us = len(us_stations)
+        for i in range(0, total_us, batch_size):
             chunk = us_stations[i : i + batch_size]
-            matches = _geocode_census_batch(chunk, session=client)
+            matches, ok = _geocode_census_batch(chunk, session=client)
             updated_chunk: list[FuelStation] = []
             for st in chunk:
                 coords = matches.get(st.id)
@@ -227,22 +267,28 @@ def geocode_stations(
                     updated_chunk.append(st)
                     report.census_matched += 1
                 else:
-                    unmatched_us.append(st)
+                    if not use_nominatim_fallback:
+                        st.geocoding_status = FuelStation.GeocodingStatus.FAILED
+                        st.geocoding_source = 'census_geocoder'
+                        st.geocoding_error = (
+                            'No match from US Census Geocoder'
+                            if ok
+                            else 'US Census Batch Geocoder request failed'
+                        )
+                        st.geocoded_at = timezone.now()
+                        updated_chunk.append(st)
+                        report.failed += 1
+                    else:
+                        unmatched_us.append(st)
 
-            if updated_chunk:
-                close_old_connections()
-                FuelStation.objects.bulk_update(
-                    updated_chunk,
-                    [
-                        'latitude',
-                        'longitude',
-                        'geocoding_status',
-                        'geocoding_source',
-                        'geocoding_error',
-                        'geocoded_at',
-                    ],
-                    batch_size=500,
-                )
+            _persist_station_batch(updated_chunk)
+            logger.info(
+                "Census batch %d-%d/%d: matched=%d",
+                i + 1,
+                min(i + batch_size, total_us),
+                total_us,
+                len(matches),
+            )
 
     if unmatched_us and use_nominatim_fallback:
         min_interval = getattr(settings, 'NOMINATIM_MIN_INTERVAL_SECONDS', 1.1)
@@ -250,10 +296,9 @@ def geocode_stations(
         city_cache: dict[tuple[str, str], tuple[float, float] | None] = {}
 
         targets = unmatched_us[:nominatim_limit] if nominatim_limit else unmatched_us
-        remainder = unmatched_us[len(targets):]
-
         batch_save: list[FuelStation] = []
-        for st in targets:
+
+        for idx, st in enumerate(targets, start=1):
             city_key = (st.city.strip().lower(), st.state.strip().upper())
             if city_key not in city_cache:
                 coords = _query_nominatim(
@@ -280,57 +325,18 @@ def geocode_stations(
                 report.failed += 1
 
             batch_save.append(st)
-            if len(batch_save) >= 50:
-                FuelStation.objects.bulk_update(
-                    batch_save,
-                    [
-                        'latitude',
-                        'longitude',
-                        'geocoding_status',
-                        'geocoding_source',
-                        'geocoding_error',
-                        'geocoded_at',
-                    ],
+            if len(batch_save) >= 25:
+                _persist_station_batch(batch_save)
+                logger.info(
+                    "Nominatim fallback progress: %d/%d (matched=%d, failed=%d)",
+                    idx,
+                    len(targets),
+                    report.nominatim_matched,
+                    report.failed,
                 )
                 batch_save.clear()
 
-        if batch_save:
-            FuelStation.objects.bulk_update(
-                batch_save,
-                [
-                    'latitude',
-                    'longitude',
-                    'geocoding_status',
-                    'geocoding_source',
-                    'geocoding_error',
-                    'geocoded_at',
-                ],
-            )
-
-        if remainder:
-            for st in remainder:
-                st.geocoding_status = FuelStation.GeocodingStatus.FAILED
-                st.geocoding_source = 'census_geocoder'
-                st.geocoding_error = 'Unmatched by Census; Nominatim limit reached'
-                st.geocoded_at = timezone.now()
-                report.failed += 1
-            FuelStation.objects.bulk_update(
-                remainder,
-                ['geocoding_status', 'geocoding_source', 'geocoding_error', 'geocoded_at'],
-                batch_size=500,
-            )
-    elif unmatched_us:
-        for st in unmatched_us:
-            st.geocoding_status = FuelStation.GeocodingStatus.FAILED
-            st.geocoding_source = 'census_geocoder'
-            st.geocoding_error = 'No match from US Census Geocoder'
-            st.geocoded_at = timezone.now()
-            report.failed += 1
-        FuelStation.objects.bulk_update(
-            unmatched_us,
-            ['geocoding_status', 'geocoding_source', 'geocoding_error', 'geocoded_at'],
-            batch_size=500,
-        )
+        _persist_station_batch(batch_save)
 
     logger.info(
         "Station geocoding complete: attempted=%d census=%d nominatim=%d failed=%d non_us=%d",

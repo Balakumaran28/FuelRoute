@@ -159,6 +159,35 @@ class OptimizerTests(TestCase):
             places=3,
         )
 
+    def test_matches_independent_dp_solver_across_random_profiles(self):
+        import random
+        rng = random.Random(42)
+        for trial in range(20):
+            num_stations = rng.randint(4, 12)
+            # Ensure feasible spacing (step 50 to 400 miles, multiples of 10)
+            pos = 0.0
+            cands = []
+            for idx in range(1, num_stations + 1):
+                pos += rng.choice([50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 350.0, 400.0])
+                price = f"{rng.uniform(2.50, 4.99):.2f}"
+                cands.append(_cand(idx, pos, price))
+            total_dist = pos + rng.choice([50.0, 150.0, 300.0, 450.0])
+
+            stops = optimize_refueling_stops(cands, total_dist)
+            summary = calculate_fuel_summary(total_dist, stops)
+            dp_cost = _independent_dp_min_cost(cands, total_dist)
+            self.assertAlmostEqual(
+                float(summary.total_en_route_fuel_cost_usd),
+                dp_cost,
+                places=2,
+                msg=f"Mismatch on trial {trial}",
+            )
+            self.assertAlmostEqual(
+                50.0 + summary.fuel_purchased_gallons - summary.total_fuel_consumed_gallons,
+                summary.fuel_remaining_gallons,
+                places=3,
+            )
+
     def test_infeasible_no_stations_raises(self):
         with self.assertRaises(InfeasibleRouteError):
             optimize_refueling_stops([], 600.0)
