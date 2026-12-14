@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FuelRoute — US Fuel Cost Route Optimizer</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --panel: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #1d4ed8;
+      --primary-hover: #1e40af;
+      --danger-bg: #fef2f2;
+      --danger-border: #fecaca;
+      --danger-text: #991b1b;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 700;
+    }
+
+    header span {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      height: calc(100vh - 57px);
+    }
+
+    .sidebar {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 18px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 10px;
+    }
+
+    label {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    input[type="text"],
+    input[type="number"] {
+      width: 100%;
+      padding: 9px 11px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.92rem;
+      color: var(--text);
+      background: #fff;
+    }
+
+    input:focus {
+      outline: 2px solid #bfdbfe;
+      border-color: var(--primary);
+    }
+
+    button {
+      width: 100%;
+      padding: 10px 14px;
+      border: none;
+      border-radius: 6px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    button:disabled {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+
+    .loading {
+      display: none;
+      padding: 10px 12px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 6px;
+      color: #1e40af;
+      font-size: 0.88rem;
+      font-weight: 500;
+    }
+
+    .error-box {
+      display: none;
+      padding: 10px 12px;
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      border-radius: 6px;
+      color: var(--danger-text);
+      font-size: 0.88rem;
+    }
+
+    .summary-card {
+      display: none;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      background: #f8fafc;
+    }
+
+    .summary-card h2 {
+      margin: 0 0 10px 0;
+      font-size: 0.95rem;
+      font-weight: 700;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 6px;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .metric {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+
+    .metric .label {
+      font-size: 0.72rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .metric .value {
+      font-size: 0.98rem;
+      font-weight: 700;
+      margin-top: 2px;
+    }
+
+    .stops-section {
+      display: none;
+    }
+
+    .stops-section h3 {
+      margin: 0 0 8px 0;
+      font-size: 0.92rem;
+      font-weight: 700;
+    }
+
+    .stop-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .stop-item {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      background: #fff;
+      cursor: pointer;
+      font-size: 0.84rem;
+    }
+
+    .stop-item:hover {
+      border-color: var(--primary);
+      background: #f8fafc;
+    }
+
+    .stop-header {
+      display: flex;
+      justify-content: space-between;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .stop-meta {
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+
+    .note {
+      font-size: 0.76rem;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+
+    #map {
+      width: 100%;
+      height: 100%;
+      min-height: 400px;
+    }
+
+    @media (max-width: 900px) {
+      .layout {
+        grid-template-columns: 1fr;
+        height: auto;
+      }
+      .sidebar {
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      #map {
+        height: 60vh;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>FuelRoute</h1>
+    <span>US Minimum-Cost Fuel Route Optimizer (500 mi range &bull; 10 MPG &bull; 50 gal full start)</span>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <form id="route-form">
+        <div class="form-group">
+          <label for="origin">Origin (US City/Address)</label>
+          <input id="origin" name="origin" type="text" placeholder="e.g., New York, NY" required maxlength="250" />
+        </div>
+        <div class="form-group">
+          <label for="destination">Destination (US City/Address)</label>
+          <input id="destination" name="destination" type="text" placeholder="e.g., Chicago, IL" required maxlength="250" />
+        </div>
+        <div class="form-group">
+          <label for="corridor_miles">Corridor Width (miles)</label>
+          <input id="corridor_miles" name="corridor_miles" type="number" min="0.5" max="50" step="0.5" value="10" />
+        </div>
+        <button id="submit-btn" type="submit">Optimize Route</button>
+      </form>
+
+      <div id="loading" class="loading">Calculating driving route and minimum-cost refueling plan...</div>
+      <div id="error-box" class="error-box"></div>
+
+      <section id="summary-card" class="summary-card">
+        <h2>Journey &amp; Fuel Summary</h2>
+        <div class="metrics">
+          <div class="metric">
+            <div class="label">Distance</div>
+            <div class="value" id="m-distance">-</div>
+          </div>
+          <div class="metric">
+            <div class="label">Est. Duration</div>
+            <div class="value" id="m-duration">-</div>
+          </div>
+          <div class="metric">
+            <div class="label">Total Consumed</div>
+            <div class="value" id="m-consumed">-</div>
+          </div>
+          <div class="metric">
+            <div class="label">Fuel Purchased</div>
+            <div class="value" id="m-purchased">-</div>
+          </div>
+          <div class="metric">
+            <div class="label">En-Route Cost</div>
+            <div class="value" id="m-cost">-</div>
+          </div>
+          <div class="metric">
+            <div class="label">Fuel Remaining</div>
+            <div class="value" id="m-remaining">-</div>
+          </div>
+        </div>
+        <div class="note" id="m-perf"></div>
+      </section>
+
+      <section id="stops-section" class="stops-section">
+        <h3>Selected Fuel Stops (<span id="stops-count">0</span>)</h3>
+        <ul id="stop-list" class="stop-list"></ul>
+        <p class="note">
+          Initial 50-gallon tank is excluded from en-route expenditure.
+          Station positions are projected onto the primary route; individual off-route road detours are not separately routed.
+        </p>
+      </section>
+    </aside>
+
+    <main id="map"></main>
+  </div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script>
+    const map = L.map('map').setView([39.8283, -98.5795], 4);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }).addTo(map);
+
+    const routeLayerGroup = L.layerGroup().addTo(map);
+
+    const originIcon = L.divIcon({
+      className: 'custom-pin',
+      html: '<div style="background:#16a34a;color:#fff;border:2px solid #fff;border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;box-shadow:0 1px 4px rgba(0,0,0,0.4);">A</div>',
+      iconSize: [26, 26],
+      iconAnchor: [13, 13]
+    });
+
+    const destIcon = L.divIcon({
+      className: 'custom-pin',
+      html: '<div style="background:#dc2626;color:#fff;border:2px solid #fff;border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;box-shadow:0 1px 4px rgba(0,0,0,0.4);">B</div>',
+      iconSize: [26, 26],
+      iconAnchor: [13, 13]
+    });
+
+    function createFuelIcon(seq) {
+      return L.divIcon({
+        className: 'custom-pin',
+        html: `<div style="background:#1d4ed8;color:#fff;border:2px solid #fff;border-radius:6px;width:24px;height:24px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:11px;box-shadow:0 1px 4px rgba(0,0,0,0.4);">${seq}</div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12]
+      });
+    }
+
+    const form = document.getElementById('route-form');
+    const submitBtn = document.getElementById('submit-btn');
+    const loadingEl = document.getElementById('loading');
+    const errorEl = document.getElementById('error-box');
+    const summaryEl = document.getElementById('summary-card');
+    const stopsSectionEl = document.getElementById('stops-section');
+    const stopListEl = document.getElementById('stop-list');
+
+    function showError(msg) {
+      errorEl.textContent = msg;
+      errorEl.style.display = 'block';
+    }
+
+    function clearError() {
+      errorEl.textContent = '';
+      errorEl.style.display = 'none';
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearError();
+      loadingEl.style.display = 'block';
+      submitBtn.disabled = true;
+
+      const origin = document.getElementById('origin').value.trim();
+      const destination = document.getElementById('destination').value.trim();
+      const corridorMiles = parseFloat(document.getElementById('corridor_miles').value) || 10;
+
+      try {
+        const resp = await fetch('/api/v1/route/optimize/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            origin,
+            destination,
+            corridor_miles: corridorMiles
+          })
+        });
+
+        const data = await resp.json();
+        if (!resp.ok || !data.success) {
+          const msg = data?.error?.message || `Request failed (${resp.status})`;
+          showError(msg);
+          return;
+        }
+
+        renderResult(data);
+      } catch (err) {
+        showError('Network error while contacting FuelRoute API.');
+      } finally {
+        loadingEl.style.display = 'none';
+        submitBtn.disabled = false;
+      }
+    });
+
+    function renderResult(data) {
+      routeLayerGroup.clearLayers();
+
+      const routeLine = L.geoJSON(data.route.geometry, {
+        style: { color: '#2563eb', weight: 4, opacity: 0.85 }
+      }).addTo(routeLayerGroup);
+
+      const o = data.route.origin;
+      const d = data.route.destination;
+
+      L.marker([o.latitude, o.longitude], { icon: originIcon })
+        .bindPopup(`<strong>Origin:</strong> ${o.name}<br/><small>${o.display_name || ''}</small>`)
+        .addTo(routeLayerGroup);
+
+      L.marker([d.latitude, d.longitude], { icon: destIcon })
+        .bindPopup(`<strong>Destination:</strong> ${d.name}<br/><small>${d.display_name || ''}</small>`)
+        .addTo(routeLayerGroup);
+
+      // Summary metrics
+      document.getElementById('m-distance').textContent = `${data.route.distance_miles.toFixed(1)} mi`;
+      const hrs = Math.floor(data.route.duration_minutes / 60);
+      const mins = Math.round(data.route.duration_minutes % 60);
+      document.getElementById('m-duration').textContent = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+      document.getElementById('m-consumed').textContent = `${data.fuel_summary.total_fuel_consumed_gallons.toFixed(2)} gal`;
+      document.getElementById('m-purchased').textContent = `${data.fuel_summary.fuel_purchased_gallons.toFixed(2)} gal`;
+      document.getElementById('m-cost').textContent = `$${data.fuel_summary.total_en_route_fuel_cost_usd.toFixed(2)}`;
+      document.getElementById('m-remaining').textContent = `${data.fuel_summary.fuel_remaining_gallons.toFixed(2)} gal`;
+
+      const p = data.performance;
+      document.getElementById('m-perf').textContent =
+        `Candidates: ${data.optimization.candidate_stations} | ` +
+        `API calls: ${p.geocoding_api_calls + p.routing_api_calls} | ` +
+        `Time: ${p.total_processing_time_ms.toFixed(0)} ms ` +
+        `(${p.cache_hit ? 'Cache Hit' : 'Live'})`;
+
+      summaryEl.style.display = 'block';
+
+      // Fuel stops
+      stopListEl.innerHTML = '';
+      document.getElementById('stops-count').textContent = data.fuel_stops.length;
+
+      if (data.fuel_stops.length === 0) {
+        const li = document.createElement('li');
+        li.className = 'stop-item';
+        li.innerHTML = '<strong>No refueling stops required.</strong><div class="stop-meta">Destination is reachable using the initial 50-gallon tank.</div>';
+        stopListEl.appendChild(li);
+      } else {
+        data.fuel_stops.forEach((stop) => {
+          const marker = L.marker([stop.latitude, stop.longitude], {
+            icon: createFuelIcon(stop.sequence)
+          }).addTo(routeLayerGroup);
+
+          marker.bindPopup(`
+            <strong>#${stop.sequence}: ${stop.station_name}</strong><br/>
+            ${stop.address}<br/>
+            ${stop.city}, ${stop.state} (ID: ${stop.station_id})<br/>
+            <hr style="margin:6px 0;border:none;border-top:1px solid #e2e8f0;"/>
+            <strong>Price:</strong> $${stop.retail_price_per_gallon.toFixed(3)} / gal<br/>
+            <strong>Route Mile:</strong> ${stop.distance_from_origin_miles.toFixed(1)} mi (offset ${stop.lateral_distance_miles.toFixed(2)} mi)<br/>
+            <strong>Arrival Fuel:</strong> ${stop.fuel_remaining_on_arrival_gallons.toFixed(2)} gal<br/>
+            <strong>Purchased:</strong> ${stop.fuel_purchased_gallons.toFixed(2)} gal<br/>
+            <strong>After Purchase:</strong> ${stop.fuel_remaining_after_purchase_gallons.toFixed(2)} gal<br/>
+            <strong>Stop Cost:</strong> $${stop.stop_cost_usd.toFixed(2)}
+          `);
+
+          const li = document.createElement('li');
+          li.className = 'stop-item';
+          li.innerHTML = `
+            <div class="stop-header">
+              <span>#${stop.sequence} ${stop.station_name}</span>
+              <span>$${stop.stop_cost_usd.toFixed(2)}</span>
+            </div>
+            <div class="stop-meta">
+              ${stop.city}, ${stop.state} &bull; Mile ${stop.distance_from_origin_miles.toFixed(1)} &bull;
+              $${stop.retail_price_per_gallon.toFixed(3)}/gal &bull; +${stop.fuel_purchased_gallons.toFixed(2)} gal
+            </div>
+          `;
+          li.addEventListener('click', () => {
+            map.setView([stop.latitude, stop.longitude], 11);
+            marker.openPopup();
+          });
+          stopListEl.appendChild(li);
+        });
+      }
+
+      stopsSectionEl.style.display = 'block';
+      map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
+    }
+  </script>
+</body>
+</html>
