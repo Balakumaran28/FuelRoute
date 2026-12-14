@@ -28,7 +28,7 @@ class RouteResult:
     distance_miles: float
     duration_minutes: float
     geometry: dict
-    coordinates: list[tuple[float, float]]  # [(lat, lon), ...]
+    coordinates: list[tuple[float, float]]
     cache_hit: bool = False
 
 

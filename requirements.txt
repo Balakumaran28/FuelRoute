@@ -4,6 +4,7 @@ charset-normalizer==3.5.3
 Django==5.2.20
 django-cors-headers==4.9.0
 djangorestframework==3.18.3
+gunicorn==27.0.1
 idna==3.22
 numpy==2.2.6
 pandas==2.3.3
@@ -18,3 +19,4 @@ sqlparse==0.6.1
 typing_extensions==4.16.0
 tzdata==2026.6
 urllib3==2.8.0
+whitenoise==6.12.0

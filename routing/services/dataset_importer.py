@@ -102,7 +102,7 @@ def import_fuel_stations_from_csv(file_path: str | Path) -> ImportReport:
     deduped: dict[int, dict[str, Any]] = {}
 
     for idx, row in df.iterrows():
-        row_num = int(idx) + 2  # 1-based header + 1-based data row
+        row_num = int(idx) + 2
         try:
             opis_id = _parse_int(row.get('OPIS Truckstop ID'))
             if opis_id is None or opis_id <= 0:

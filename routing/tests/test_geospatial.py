@@ -12,7 +12,6 @@ from routing.services.geospatial import (
 
 class GeospatialTests(TestCase):
     def setUp(self):
-        # Simple East-West route along lat 40.0 from lon -80.0 to -75.0 (~265 miles)
         self.route_coords = [
             (40.0, -80.0),
             (40.0, -78.0),
@@ -44,15 +43,10 @@ class GeospatialTests(TestCase):
         self.assertAlmostEqual(cum[2], d01 + d12, places=4)
 
     def test_station_on_route_inside_and_outside_corridor(self):
-        # Directly on route at lon -78.0
         s_on = self._make_station(1, 40.0, -78.0)
-        # ~6.9 miles north of route (0.1 deg lat ~ 6.9 mi)
         s_inside = self._make_station(2, 40.1, -77.0)
-        # ~34.5 miles north of route (0.5 deg lat ~ 34.5 mi) -> outside 10-mi corridor
         s_outside = self._make_station(3, 40.5, -77.0)
-        # Near start endpoint
         s_start = self._make_station(4, 40.02, -80.0)
-        # Near end endpoint
         s_end = self._make_station(5, 39.98, -75.0)
 
         candidates = find_corridor_stations(
@@ -67,7 +61,6 @@ class GeospatialTests(TestCase):
         self.assertIn(5, ids)
         self.assertNotIn(3, ids)
 
-        # Verify sorted by route_position_miles
         positions = [c.route_position_miles for c in candidates]
         self.assertEqual(positions, sorted(positions))
 
@@ -82,7 +75,6 @@ class GeospatialTests(TestCase):
         ]
         s1 = self._make_station(10, 41.0, -78.01)
         s2 = self._make_station(11, 40.01, -79.0)
-        # Duplicate coordinate for same OPIS ID should not appear twice
         candidates = find_corridor_stations(
             l_route,
             corridor_miles=10.0,

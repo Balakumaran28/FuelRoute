@@ -12,18 +12,25 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / '.env')
 
+DEBUG = os.getenv('DEBUG', 'True').strip().lower() in ('true', '1', 'yes')
+
 SECRET_KEY = os.getenv(
     'SECRET_KEY',
     'django-insecure-fuelroute-local-dev-key-change-in-production',
 )
-
-DEBUG = os.getenv('DEBUG', 'True').strip().lower() in ('true', '1', 'yes')
+if not DEBUG and (not SECRET_KEY or SECRET_KEY.startswith('django-insecure-')):
+    raise ImproperlyConfigured(
+        'SECRET_KEY environment variable must be set to a secure value when DEBUG=False.'
+    )
 
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
     if host.strip()
 ]
+_render_host = os.getenv('RENDER_EXTERNAL_HOSTNAME', '').strip()
+if _render_host and _render_host not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(_render_host)
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -39,6 +46,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -67,7 +75,6 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
-# Database configuration: PostgreSQL via DATABASE_URL with SSL required (no SQLite fallback)
 DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
 if not DATABASE_URL:
     raise ImproperlyConfigured(
@@ -110,10 +117,17 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+    },
+}
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# CORS
 CORS_ALLOWED_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
@@ -123,7 +137,6 @@ CORS_ALLOWED_ORIGINS = [
     if origin.strip()
 ]
 
-# Caching
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
@@ -134,7 +147,6 @@ CACHES = {
     }
 }
 
-# Django REST Framework
 REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': [
         'rest_framework.renderers.JSONRenderer',
@@ -145,15 +157,27 @@ REST_FRAMEWORK = {
     'UNAUTHENTICATED_USER': None,
 }
 
-# Production security hardening
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv('CSRF_TRUSTED_ORIGINS', '').split(',')
+    if origin.strip()
+]
+if _render_host:
+    _render_origin = f'https://{_render_host}'
+    if _render_origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(_render_origin)
+
 if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'True').strip().lower() in ('true', '1', 'yes')
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_BROWSER_XSS_FILTER = True
     SECURE_CONTENT_TYPE_NOSNIFF = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     X_FRAME_OPTIONS = 'DENY'
 
-# Logging
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
@@ -181,7 +205,6 @@ LOGGING = {
     },
 }
 
-# FuelRoute Vehicle & Optimization Constants (fixed per assessment spec)
 VEHICLE_MAX_RANGE_MILES = 500.0
 VEHICLE_MPG = 10.0
 VEHICLE_TANK_CAPACITY_GALLONS = 50.0
@@ -190,7 +213,6 @@ VEHICLE_INITIAL_FUEL_GALLONS = 50.0
 DEFAULT_CORRIDOR_MILES = float(os.getenv('DEFAULT_CORRIDOR_MILES', '10'))
 MAX_CORRIDOR_MILES = float(os.getenv('MAX_CORRIDOR_MILES', '50'))
 
-# External API Configuration
 NOMINATIM_BASE_URL = os.getenv(
     'NOMINATIM_BASE_URL',
     'https://nominatim.openstreetmap.org/search',

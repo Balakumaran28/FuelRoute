@@ -59,7 +59,6 @@ class RouteOptimizeAPITests(TestCase):
 
                 return NomResp()
 
-            # OSRM
             class OsrmResp:
                 status_code = 200
 
@@ -72,8 +71,8 @@ class RouteOptimizeAPITests(TestCase):
                     return {
                         'code': 'Ok',
                         'routes': [{
-                            'distance': 1110447.36,  # 690 miles
-                            'duration': 36000.0,     # 600 minutes
+                            'distance': 1110447.36,
+                            'duration': 36000.0,
                             'geometry': {
                                 'type': 'LineString',
                                 'coordinates': [

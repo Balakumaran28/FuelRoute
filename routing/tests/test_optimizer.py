@@ -36,16 +36,11 @@ def _independent_dp_min_cost(
     Independent discrete-mile DP solver (1-mile / 0.1-gallon granularity on integer-mile
     synthetic test cases) to verify optimality of the greedy algorithm.
     """
-    # All positions in test cases are multiples of 10 miles -> 1 gallon steps
-    # State: at node i with fuel f (in tenths of gallon), min cost to reach dest
-    # Using exact breakpoint DP: optimal purchases only ever leave 0 fuel on arrival
-    # at a cheaper station or full tank (50 gal) when departing a local minimum.
     nodes = [(0.0, float('inf'))] + [
         (s.route_position_miles, float(s.retail_price)) for s in stations
     ] + [(total_distance, 0.0)]
     m = len(nodes)
 
-    # Memoized recursion over (node_idx, fuel_tenths)
     from functools import lru_cache
 
     @lru_cache(maxsize=None)
@@ -64,7 +59,6 @@ def _independent_dp_min_cost(
                 if fuel_tenths >= need_tenths:
                     best = min(best, dp(j, fuel_tenths - need_tenths))
             else:
-                # Try buying exact amount to arrive at j with 0, OR filling to 500 tenths
                 candidates_buy = []
                 if fuel_tenths >= need_tenths:
                     candidates_buy.append(0)
@@ -102,7 +96,6 @@ class OptimizerTests(TestCase):
         self.assertEqual(summary.total_en_route_fuel_cost_usd, Decimal('0.00'))
 
     def test_slightly_over_500_miles_partial_refuel(self):
-        # 520 miles: needs 52 gal total, starts with 50 gal -> buys exactly 2 gal
         stops = optimize_refueling_stops([_cand(1, 400.0, '3.50')], 520.0)
         self.assertEqual(len(stops), 1)
         self.assertAlmostEqual(stops[0].fuel_remaining_on_arrival_gallons, 10.0, places=3)
@@ -112,8 +105,6 @@ class OptimizerTests(TestCase):
         self.assertAlmostEqual(summary.fuel_remaining_gallons, 0.0, places=3)
 
     def test_cheaper_station_ahead_buys_only_enough_to_reach_it(self):
-        # 800-mile route. Stop 1 at 200 mi ($4.00), Stop 2 at 400 mi ($3.00).
-        # Origin can reach Stop 2 directly with 50 gal -> skips Stop 1, buys 30 gal at Stop 2 ($90.00).
         cands = [_cand(1, 200.0, '4.00'), _cand(2, 400.0, '3.00')]
         stops = optimize_refueling_stops(cands, 800.0)
         self.assertEqual([s.opis_truckstop_id for s in stops], [2])
@@ -121,11 +112,6 @@ class OptimizerTests(TestCase):
         self.assertEqual(stops[0].stop_cost_usd, Decimal('90.00'))
 
     def test_no_cheaper_station_ahead_fills_full_tank(self):
-        # 900-mile route: Stop 1 at 200 mi ($3.00), Stop 2 at 600 mi ($3.80).
-        # At Stop 1 (200 mi), Stop 2 (600 mi) is within 500 mi and MORE expensive.
-        # Optimal: fill full (50 gal) at Stop 1 (buy 20 gal @ $3.00 = $60.00),
-        # arrive at Stop 2 with 10 gal, buy 20 gal? No: 900 - 600 = 300 mi = 30 gal needed.
-        # Arrive at Stop 2 with 50 - 40 = 10 gal, buy 20 gal @ $3.80 = $76.00. Total = $136.00.
         cands = [_cand(1, 200.0, '3.00'), _cand(2, 600.0, '3.80')]
         stops = optimize_refueling_stops(cands, 900.0)
         self.assertEqual([s.opis_truckstop_id for s in stops], [1, 2])
@@ -149,7 +135,6 @@ class OptimizerTests(TestCase):
         dp_cost = _independent_dp_min_cost(cands, total_dist)
         self.assertAlmostEqual(float(summary.total_en_route_fuel_cost_usd), dp_cost, places=2)
 
-        # Verify tank capacity and conservation invariants at every stop
         for s in stops:
             self.assertGreaterEqual(s.fuel_remaining_on_arrival_gallons, -1e-6)
             self.assertLessEqual(s.fuel_remaining_after_purchase_gallons, 50.0 + 1e-6)
@@ -164,7 +149,6 @@ class OptimizerTests(TestCase):
         rng = random.Random(42)
         for trial in range(20):
             num_stations = rng.randint(4, 12)
-            # Ensure feasible spacing (step 50 to 400 miles, multiples of 10)
             pos = 0.0
             cands = []
             for idx in range(1, num_stations + 1):
@@ -193,15 +177,11 @@ class OptimizerTests(TestCase):
             optimize_refueling_stops([], 600.0)
 
     def test_infeasible_gap_over_500_miles_raises(self):
-        # Gap from mile 200 to mile 750 is 550 miles > 500 miles
         cands = [_cand(1, 200.0, '3.00'), _cand(2, 750.0, '3.00')]
         with self.assertRaises(InfeasibleRouteError):
             optimize_refueling_stops(cands, 1000.0)
 
     def test_ny_chicago_equal_cost_stops_prefers_fewer_stops(self):
-        # Regression test: two nearby stations (3.69 miles apart) with equal price
-        # before an expensive downstream station should collapse into 1 stop, not 2,
-        # achieving identical minimum expenditure with fewer stops.
         cands = [
             _cand(62790, 10.0, '3.099'),
             _cand(61308, 20.0, '3.099'),
@@ -217,8 +197,6 @@ class OptimizerTests(TestCase):
         self.assertEqual([s.opis_truckstop_id for s in stops], [61308, 2196])
 
     def test_genuinely_cheaper_stop_is_not_discarded(self):
-        # Stop 2 ($3.199 at mile 20) saves $0.12 over Stop 3 ($3.316 at mile 420)
-        # for the 1.0 gal burned between mile 10 and mile 20, so all 3 stops are kept.
         cands = [
             _cand(62790, 10.0, '3.099'),
             _cand(61308, 20.0, '3.199'),

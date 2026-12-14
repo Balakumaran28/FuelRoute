@@ -128,7 +128,6 @@ def optimize_refueling_stops(
     if total_distance_miles <= initial_range_miles + EPSILON:
         return []
 
-    # Filter candidates to valid route positions within [0, total_distance_miles]
     stations = sorted(
         (
             c
@@ -149,7 +148,6 @@ def optimize_refueling_stops(
             f"({max_range_miles:.0f} miles) and no fuel stations were found in the corridor."
         )
 
-    # Virtual origin node at index -1 with infinite price (never purchases)
     n = len(stations)
     cur_idx = -1
     cur_pos = 0.0
@@ -159,7 +157,6 @@ def optimize_refueling_stops(
     raw_stops: list[dict] = []
 
     while True:
-        # Find all future stations reachable within max_range_miles from cur_pos
         reachable: list[int] = []
         for j in range(cur_idx + 1, n):
             dist = stations[j].route_position_miles - cur_pos
@@ -168,12 +165,11 @@ def optimize_refueling_stops(
             if dist <= max_range_miles + EPSILON:
                 reachable.append(j)
             else:
-                break  # stations are sorted by route_position_miles
+                break
 
         dist_to_dest = total_distance_miles - cur_pos
         dest_reachable = dist_to_dest <= max_range_miles + EPSILON
 
-        # Case 1: Look for nearest reachable station strictly cheaper than cur_price
         cheaper_idx: int | None = None
         for j in reachable:
             if stations[j].retail_price < cur_price:
@@ -208,7 +204,6 @@ def optimize_refueling_stops(
             cur_price = stations[cheaper_idx].retail_price
             continue
 
-        # Case 2: No cheaper station ahead. If destination is reachable, buy only what's needed.
         if dest_reachable:
             fuel_needed = max(0.0, dist_to_dest / mpg)
             if cur_fuel + EPSILON >= fuel_needed:
@@ -227,15 +222,12 @@ def optimize_refueling_stops(
                 )
             break
 
-        # Case 3: Destination not reachable and no cheaper station ahead -> fill full and go to cheapest reachable
         if not reachable:
             raise InfeasibleRouteError(
                 f"No reachable fuel station within {max_range_miles:.0f} miles after "
                 f"mile {cur_pos:.1f} (destination at {total_distance_miles:.1f} miles)."
             )
 
-        # If we're at virtual origin and couldn't find any cheaper station (impossible since cur_price=999999),
-        # or at a real station: fill to tank_capacity_gallons
         buy_gallons = max(0.0, tank_capacity_gallons - cur_fuel)
         if cur_idx >= 0 and buy_gallons > EPSILON:
             raw_stops.append(
@@ -248,7 +240,6 @@ def optimize_refueling_stops(
             )
             cur_fuel = tank_capacity_gallons
 
-        # Choose the cheapest reachable station (tie-break: farthest along route)
         best_next = min(
             reachable,
             key=lambda j: (stations[j].retail_price, -stations[j].route_position_miles),
@@ -273,7 +264,6 @@ def optimize_refueling_stops(
         initial_fuel_gallons=initial_fuel_gallons,
     )
 
-    # Build final SelectedFuelStop list with accurate inter-stop distances and costs
     selected: list[SelectedFuelStop] = []
     prev_stop_pos = 0.0
     for seq, item in enumerate(raw_stops, start=1):

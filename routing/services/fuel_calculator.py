@@ -43,7 +43,6 @@ def calculate_fuel_summary(
     purchased = sum(stop.fuel_purchased_gallons for stop in selected_stops)
     remaining = max(0.0, initial_fuel_gallons + purchased - total_consumed)
 
-    # Portion of the initial 50-gallon tank that was net-used by journey end
     initial_used = max(0.0, min(initial_fuel_gallons, total_consumed - purchased))
 
     total_cost = sum(

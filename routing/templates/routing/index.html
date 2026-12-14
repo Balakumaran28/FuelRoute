@@ -438,7 +438,6 @@
         .bindPopup(`<strong>Destination:</strong> ${d.name}<br/><small>${d.display_name || ''}</small>`)
         .addTo(routeLayerGroup);
 
-      // Summary metrics
       document.getElementById('m-distance').textContent = `${data.route.distance_miles.toFixed(1)} mi`;
       const hrs = Math.floor(data.route.duration_minutes / 60);
       const mins = Math.round(data.route.duration_minutes % 60);
@@ -457,7 +456,6 @@
 
       summaryEl.style.display = 'block';
 
-      // Fuel stops
       stopListEl.innerHTML = '';
       document.getElementById('stops-count').textContent = data.fuel_stops.length;
 

@@ -173,19 +173,17 @@ def find_corridor_stations(
     ref_lat = float(np.mean(route_arr[:, 0]))
     cos_ref = max(0.1, math.cos(math.radians(ref_lat)))
 
-    # Project route vertices into local tangent-plane miles (x=lon_miles, y=lat_miles)
     rx = route_arr[:, 1] * MILES_PER_DEG_LAT * cos_ref
     ry = route_arr[:, 0] * MILES_PER_DEG_LAT
 
-    ax = rx[:-1]  # (S,)
+    ax = rx[:-1]
     ay = ry[:-1]
     bx = rx[1:]
     by = ry[1:]
     abx = bx - ax
     aby = by - ay
-    ab_len_sq = abx * abx + aby * aby  # (S,)
+    ab_len_sq = abx * abx + aby * aby
 
-    # Segment bounding boxes for fast coarse pruning per station
     seg_min_x = np.minimum(ax, bx) - (corridor_miles + 1.0)
     seg_max_x = np.maximum(ax, bx) + (corridor_miles + 1.0)
     seg_min_y = np.minimum(ay, by) - (corridor_miles + 1.0)
@@ -228,7 +226,6 @@ def find_corridor_stations(
         best_seg_idx = int(idxs[best_local_pos])
         best_t = float(t[best_local_pos])
 
-        # Exact projected lat/lon on the best segment
         a_lat, a_lon = route_coords[best_seg_idx]
         b_lat, b_lon = route_coords[best_seg_idx + 1]
         proj_lat = a_lat + best_t * (b_lat - a_lat)

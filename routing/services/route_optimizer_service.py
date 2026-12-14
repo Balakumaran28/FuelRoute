@@ -46,14 +46,12 @@ def optimize_journey(
     tank_cap = float(getattr(settings, 'VEHICLE_TANK_CAPACITY_GALLONS', 50.0))
     initial_fuel = float(getattr(settings, 'VEHICLE_INITIAL_FUEL_GALLONS', 50.0))
 
-    # Step 1: Geocode origin & destination
     t_geo_start = time.perf_counter()
     origin_loc, origin_calls = geocode_us_location(origin_query)
     dest_loc, dest_calls = geocode_us_location(destination_query)
     geocoding_time_ms = round((time.perf_counter() - t_geo_start) * 1000.0, 2)
     geocoding_api_calls = origin_calls + dest_calls
 
-    # Step 2: Single OSRM routing request
     t_route_start = time.perf_counter()
     route, routing_api_calls = fetch_driving_route(
         origin_loc.latitude,
@@ -63,7 +61,6 @@ def optimize_journey(
     )
     routing_time_ms = round((time.perf_counter() - t_route_start) * 1000.0, 2)
 
-    # Step 3: Local geospatial corridor filtering & projection
     t_spatial_start = time.perf_counter()
     candidates = find_corridor_stations(
         route.coordinates,
@@ -72,7 +69,6 @@ def optimize_journey(
     )
     geospatial_time_ms = round((time.perf_counter() - t_spatial_start) * 1000.0, 2)
 
-    # Step 4: Minimum-cost refueling optimization
     t_opt_start = time.perf_counter()
     try:
         selected_stops = optimize_refueling_stops(
@@ -113,7 +109,6 @@ def optimize_journey(
         raise
     optimization_time_ms = round((time.perf_counter() - t_opt_start) * 1000.0, 2)
 
-    # Step 5: Fuel conservation & cost summary
     summary = calculate_fuel_summary(
         route.distance_miles,
         selected_stops,

@@ -34,7 +34,6 @@ class DatasetImportTests(TestCase):
         self.assertEqual(report.created_count, 2)
 
         st100 = FuelStation.objects.get(opis_truckstop_id=100)
-        # Deduplication selects lowest valid retail price for identical station
         self.assertEqual(st100.retail_price, Decimal('3.39900'))
 
     def test_missing_columns_raises(self):
