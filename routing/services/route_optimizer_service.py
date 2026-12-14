@@ -1,0 +1,182 @@
+"""End-to-end route and fuel optimization orchestrator."""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any
+
+from django.conf import settings
+
+from routing.services.fuel_calculator import calculate_fuel_summary
+from routing.services.geospatial import find_corridor_stations
+from routing.services.nominatim_client import geocode_us_location
+from routing.services.optimizer import optimize_refueling_stops
+from routing.services.osrm_client import fetch_driving_route
+
+logger = logging.getLogger(__name__)
+
+
+def optimize_journey(
+    origin_query: str,
+    destination_query: str,
+    *,
+    corridor_miles: float | None = None,
+) -> dict[str, Any]:
+    """
+    Execute the complete FuelRoute optimization pipeline:
+    1. Geocode origin & destination (max 2 Nominatim calls, cached).
+    2. Fetch driving route from OSRM (exact 1 call on cache miss, cached).
+    3. Filter & project corridor stations locally using DB bbox + vectorized projection.
+    4. Compute minimum-cost feasible refueling plan.
+    5. Compute fuel conservation & USD expenditure summary.
+    """
+    t_start = time.perf_counter()
+    corridor = (
+        float(corridor_miles)
+        if corridor_miles is not None
+        else float(getattr(settings, 'DEFAULT_CORRIDOR_MILES', 10.0))
+    )
+
+    max_range = float(getattr(settings, 'VEHICLE_MAX_RANGE_MILES', 500.0))
+    mpg = float(getattr(settings, 'VEHICLE_MPG', 10.0))
+    tank_cap = float(getattr(settings, 'VEHICLE_TANK_CAPACITY_GALLONS', 50.0))
+    initial_fuel = float(getattr(settings, 'VEHICLE_INITIAL_FUEL_GALLONS', 50.0))
+
+    # Step 1: Geocode origin & destination
+    t_geo_start = time.perf_counter()
+    origin_loc, origin_calls = geocode_us_location(origin_query)
+    dest_loc, dest_calls = geocode_us_location(destination_query)
+    geocoding_time_ms = round((time.perf_counter() - t_geo_start) * 1000.0, 2)
+    geocoding_api_calls = origin_calls + dest_calls
+
+    # Step 2: Single OSRM routing request
+    t_route_start = time.perf_counter()
+    route, routing_api_calls = fetch_driving_route(
+        origin_loc.latitude,
+        origin_loc.longitude,
+        dest_loc.latitude,
+        dest_loc.longitude,
+    )
+    routing_time_ms = round((time.perf_counter() - t_route_start) * 1000.0, 2)
+
+    # Step 3: Local geospatial corridor filtering & projection
+    t_spatial_start = time.perf_counter()
+    candidates = find_corridor_stations(
+        route.coordinates,
+        corridor,
+        route_distance_miles=route.distance_miles,
+    )
+    geospatial_time_ms = round((time.perf_counter() - t_spatial_start) * 1000.0, 2)
+
+    # Step 4: Minimum-cost refueling optimization
+    t_opt_start = time.perf_counter()
+    selected_stops = optimize_refueling_stops(
+        candidates,
+        route.distance_miles,
+        max_range_miles=max_range,
+        mpg=mpg,
+        tank_capacity_gallons=tank_cap,
+        initial_fuel_gallons=initial_fuel,
+    )
+    optimization_time_ms = round((time.perf_counter() - t_opt_start) * 1000.0, 2)
+
+    # Step 5: Fuel conservation & cost summary
+    summary = calculate_fuel_summary(
+        route.distance_miles,
+        selected_stops,
+        mpg=mpg,
+        initial_fuel_gallons=initial_fuel,
+    )
+
+    total_time_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+    cache_hit = origin_loc.cache_hit and dest_loc.cache_hit and route.cache_hit
+
+    logger.info(
+        "Optimized '%s' -> '%s': %.1f mi, %d candidates, %d stops, $%s, %.1f ms (api_calls=%d)",
+        origin_loc.name,
+        dest_loc.name,
+        route.distance_miles,
+        len(candidates),
+        len(selected_stops),
+        summary.total_en_route_fuel_cost_usd,
+        total_time_ms,
+        geocoding_api_calls + routing_api_calls,
+    )
+
+    return {
+        'success': True,
+        'route': {
+            'origin': {
+                'name': origin_loc.name,
+                'display_name': origin_loc.display_name,
+                'latitude': round(origin_loc.latitude, 6),
+                'longitude': round(origin_loc.longitude, 6),
+            },
+            'destination': {
+                'name': dest_loc.name,
+                'display_name': dest_loc.display_name,
+                'latitude': round(dest_loc.latitude, 6),
+                'longitude': round(dest_loc.longitude, 6),
+            },
+            'distance_miles': round(route.distance_miles, 2),
+            'duration_minutes': round(route.duration_minutes, 1),
+            'geometry': route.geometry,
+        },
+        'vehicle': {
+            'max_range_miles': int(max_range),
+            'mileage_mpg': int(mpg),
+            'tank_capacity_gallons': int(tank_cap),
+            'initial_fuel_gallons': int(initial_fuel),
+        },
+        'fuel_summary': {
+            'total_fuel_consumed_gallons': round(summary.total_fuel_consumed_gallons, 2),
+            'initial_fuel_used_gallons': round(summary.initial_fuel_used_gallons, 2),
+            'fuel_purchased_gallons': round(summary.fuel_purchased_gallons, 2),
+            'fuel_remaining_gallons': round(summary.fuel_remaining_gallons, 2),
+            'total_en_route_fuel_cost_usd': float(summary.total_en_route_fuel_cost_usd),
+        },
+        'fuel_stops': [
+            {
+                'sequence': stop.sequence,
+                'station_id': stop.opis_truckstop_id,
+                'station_name': stop.truckstop_name,
+                'address': stop.address,
+                'city': stop.city,
+                'state': stop.state,
+                'latitude': round(stop.latitude, 6),
+                'longitude': round(stop.longitude, 6),
+                'retail_price_per_gallon': float(stop.retail_price_per_gallon),
+                'distance_from_origin_miles': stop.distance_from_origin_miles,
+                'distance_from_previous_stop_miles': stop.distance_from_previous_stop_miles,
+                'lateral_distance_miles': stop.lateral_distance_miles,
+                'fuel_remaining_on_arrival_gallons': round(stop.fuel_remaining_on_arrival_gallons, 2),
+                'fuel_purchased_gallons': round(stop.fuel_purchased_gallons, 2),
+                'fuel_remaining_after_purchase_gallons': round(
+                    stop.fuel_remaining_after_purchase_gallons, 2
+                ),
+                'stop_cost_usd': float(stop.stop_cost_usd),
+            }
+            for stop in selected_stops
+        ],
+        'optimization': {
+            'algorithm': 'minimum_cost_refueling',
+            'candidate_stations': len(candidates),
+            'selected_stations': len(selected_stops),
+            'corridor_miles': corridor,
+            'detour_note': (
+                'Station positions are projected onto the primary OSRM route; '
+                'individual off-route road detours are not separately routed.'
+            ),
+        },
+        'performance': {
+            'total_processing_time_ms': total_time_ms,
+            'geocoding_time_ms': geocoding_time_ms,
+            'routing_time_ms': routing_time_ms,
+            'geospatial_time_ms': geospatial_time_ms,
+            'optimization_time_ms': optimization_time_ms,
+            'geocoding_api_calls': geocoding_api_calls,
+            'routing_api_calls': routing_api_calls,
+            'cache_hit': cache_hit,
+        },
+    }
