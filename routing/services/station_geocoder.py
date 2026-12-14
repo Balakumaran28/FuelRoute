@@ -11,6 +11,7 @@ from typing import Iterable
 
 import requests
 from django.conf import settings
+from django.db import close_old_connections
 from django.utils import timezone
 
 from routing.models import FuelStation
@@ -229,6 +230,7 @@ def geocode_stations(
                     unmatched_us.append(st)
 
             if updated_chunk:
+                close_old_connections()
                 FuelStation.objects.bulk_update(
                     updated_chunk,
                     [

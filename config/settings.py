@@ -4,6 +4,8 @@ Django settings for FuelRoute project.
 
 import os
 from pathlib import Path
+from urllib.parse import unquote, urlparse
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -65,33 +67,33 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
-# Database configuration: PostgreSQL when configured, SQLite fallback for local dev/CI
-DB_ENGINE = os.getenv('DB_ENGINE', 'sqlite').strip().lower()
-DB_NAME = os.getenv('DB_NAME', '').strip()
-DB_USER = os.getenv('DB_USER', 'postgres').strip()
-DB_PASSWORD = os.getenv('DB_PASSWORD', '').strip()
-DB_HOST = os.getenv('DB_HOST', 'localhost').strip()
-DB_PORT = os.getenv('DB_PORT', '5432').strip()
+# Database configuration: PostgreSQL via DATABASE_URL with SSL required (no SQLite fallback)
+DATABASE_URL = os.getenv('DATABASE_URL', '').strip()
+if not DATABASE_URL:
+    raise ImproperlyConfigured(
+        'DATABASE_URL environment variable is required and must point to PostgreSQL.'
+    )
 
-if DB_ENGINE == 'postgresql' and DB_NAME and DB_PASSWORD:
-    DATABASES = {
-        'default': {
-            'ENGINE': 'django.db.backends.postgresql',
-            'NAME': DB_NAME,
-            'USER': DB_USER,
-            'PASSWORD': DB_PASSWORD,
-            'HOST': DB_HOST,
-            'PORT': DB_PORT,
-            'CONN_MAX_AGE': 60,
-        }
+_parsed_db = urlparse(DATABASE_URL)
+if _parsed_db.scheme not in ('postgres', 'postgresql'):
+    raise ImproperlyConfigured(
+        f"Unsupported DATABASE_URL scheme '{_parsed_db.scheme}'. PostgreSQL is required."
+    )
+
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': _parsed_db.path.lstrip('/') or 'postgres',
+        'USER': unquote(_parsed_db.username or ''),
+        'PASSWORD': unquote(_parsed_db.password or ''),
+        'HOST': _parsed_db.hostname or 'localhost',
+        'PORT': str(_parsed_db.port or 5432),
+        'CONN_MAX_AGE': int(os.getenv('DB_CONN_MAX_AGE', '0')),
+        'OPTIONS': {
+            'sslmode': os.getenv('DB_SSLMODE', 'require'),
+        },
     }
-else:
-    DATABASES = {
-        'default': {
-            'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': BASE_DIR / 'db.sqlite3',
-        }
-    }
+}
 
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
