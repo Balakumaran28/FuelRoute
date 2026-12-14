@@ -215,3 +215,19 @@ class OptimizerTests(TestCase):
         self.assertAlmostEqual(float(summary.total_en_route_fuel_cost_usd), dp_cost, places=2)
         self.assertEqual(len(stops), 2)
         self.assertEqual([s.opis_truckstop_id for s in stops], [61308, 2196])
+
+    def test_genuinely_cheaper_stop_is_not_discarded(self):
+        # Stop 2 ($3.199 at mile 20) saves $0.12 over Stop 3 ($3.316 at mile 420)
+        # for the 1.0 gal burned between mile 10 and mile 20, so all 3 stops are kept.
+        cands = [
+            _cand(62790, 10.0, '3.099'),
+            _cand(61308, 20.0, '3.199'),
+            _cand(2196, 420.0, '3.316'),
+        ]
+        total_dist = 790.0
+        stops = optimize_refueling_stops(cands, total_dist)
+        summary = calculate_fuel_summary(total_dist, stops)
+        dp_cost = _independent_dp_min_cost(cands, total_dist)
+
+        self.assertAlmostEqual(float(summary.total_en_route_fuel_cost_usd), dp_cost, places=2)
+        self.assertEqual(len(stops), 3)

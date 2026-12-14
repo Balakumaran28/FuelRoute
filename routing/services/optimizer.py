@@ -89,12 +89,14 @@ def _prune_equal_cost_stops(
             if new_buy_nxt < -EPSILON or max(0.0, fuel_at_nxt_without_cur) + new_buy_nxt > tank_capacity_gallons + EPSILON:
                 continue
 
-            old_cost = (
+            old_cents = (
                 Decimal(str(cur['fuel_purchased'])) * cur['station'].retail_price
                 + Decimal(str(nxt['fuel_purchased'])) * nxt['station'].retail_price
-            )
-            new_cost = Decimal(str(max(0.0, new_buy_nxt))) * nxt['station'].retail_price
-            if new_cost - old_cost <= Decimal('0.005'):
+            ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            new_cents = (
+                Decimal(str(max(0.0, new_buy_nxt))) * nxt['station'].retail_price
+            ).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            if new_cents <= old_cents:
                 nxt['fuel_on_arrival'] = max(0.0, fuel_at_nxt_without_cur)
                 nxt['fuel_purchased'] = max(0.0, new_buy_nxt)
                 nxt['fuel_after_purchase'] = nxt['fuel_on_arrival'] + nxt['fuel_purchased']

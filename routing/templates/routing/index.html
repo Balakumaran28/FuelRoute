@@ -470,6 +470,7 @@
         const precisionLabel = (p) => {
           if (p === 'exact_address') return 'Exact Street Address';
           if (p === 'verified_poi') return 'Verified Station (OSM POI)';
+          if (p === 'road_intersection') return 'Highway / Road Intersection';
           return 'Unverified';
         };
         data.fuel_stops.forEach((stop) => {

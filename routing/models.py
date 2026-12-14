@@ -13,12 +13,14 @@ class FuelStation(models.Model):
     class GeocodingPrecision(models.TextChoices):
         EXACT_ADDRESS = 'exact_address', 'Exact Street Address'
         VERIFIED_POI = 'verified_poi', 'Verified Station/POI'
+        ROAD_INTERSECTION = 'road_intersection', 'Highway / Road Intersection'
         CITY_CENTROID = 'city_centroid', 'City Centroid (Approximate)'
         UNVERIFIED = 'unverified', 'Unverified'
 
     VERIFIED_PRECISIONS = (
         GeocodingPrecision.EXACT_ADDRESS,
         GeocodingPrecision.VERIFIED_POI,
+        GeocodingPrecision.ROAD_INTERSECTION,
     )
 
     opis_truckstop_id = models.IntegerField(unique=True, db_index=True)

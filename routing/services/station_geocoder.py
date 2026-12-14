@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import re
 import time
 from dataclasses import dataclass
 
@@ -180,6 +181,15 @@ _VERIFIED_ADDR_TYPES = {
 }
 
 
+_STREET_NUM_RE = re.compile(r'^\d+\s+[A-Za-z]')
+
+
+def _classify_address_precision(address: str) -> str:
+    if _STREET_NUM_RE.match(address.strip()):
+        return FuelStation.GeocodingPrecision.EXACT_ADDRESS
+    return FuelStation.GeocodingPrecision.ROAD_INTERSECTION
+
+
 def _query_nominatim_verified(
     station: FuelStation,
     *,
@@ -200,7 +210,7 @@ def _query_nominatim_verified(
                 float(d['lat']),
                 float(d['lon']),
                 'nominatim_address',
-                FuelStation.GeocodingPrecision.EXACT_ADDRESS,
+                _classify_address_precision(station.address),
             )
 
     poi_q = f"{station.truckstop_name}, {station.city}, {station.state}, USA"
@@ -330,7 +340,7 @@ def geocode_stations(
                     st.latitude, st.longitude = coords
                     st.geocoding_status = FuelStation.GeocodingStatus.SUCCESS
                     st.geocoding_source = 'census_geocoder'
-                    st.geocoding_precision = FuelStation.GeocodingPrecision.EXACT_ADDRESS
+                    st.geocoding_precision = _classify_address_precision(st.address)
                     st.geocoding_error = ''
                     st.geocoded_at = timezone.now()
                     updated_chunk.append(st)
