@@ -1,0 +1,182 @@
+{
+  "info": {
+    "name": "FuelRoute API Collection",
+    "_postman_id": "fuelroute-spotter-assessment-v1",
+    "description": "Ready-to-import Postman collection for the FuelRoute US Fuel Cost Optimization API. Includes short, medium, and long routes, validation errors, non-US location handling, caching verification, and infeasibility examples.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/health/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "health", ""]
+        },
+        "description": "Checks API availability and reports total imported vs geocoded fuel stations in the database."
+      }
+    },
+    {
+      "name": "1. Short Journey (New York, NY -> Philadelphia, PA)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"origin\": \"New York, NY\",\n  \"destination\": \"Philadelphia, PA\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Short journey under 500 miles. Vehicle completes the trip on its initial 50-gallon tank with 0 refueling stops and $0.00 en-route expenditure."
+      }
+    },
+    {
+      "name": "2. Medium Journey (New York, NY -> Chicago, IL)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"origin\": \"New York, NY\",\n  \"destination\": \"Chicago, IL\",\n  \"corridor_miles\": 10\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Medium journey (~790 miles) requiring at least one optimal en-route refueling stop within a 10-mile corridor."
+      }
+    },
+    {
+      "name": "3. Long Journey (New York, NY -> Los Angeles, CA)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"origin\": \"New York, NY\",\n  \"destination\": \"Los Angeles, CA\",\n  \"corridor_miles\": 15\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Long cross-country journey (~2,790 miles) requiring multiple optimal refueling stops."
+      }
+    },
+    {
+      "name": "4. Invalid Request (Same Origin & Destination)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"origin\": \"Chicago, IL\",\n  \"destination\": \"Chicago, IL\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Expected HTTP 400 Bad Request because origin and destination are identical."
+      }
+    },
+    {
+      "name": "5. Missing Destination",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"origin\": \"New York, NY\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Expected HTTP 400 Bad Request due to missing required destination field."
+      }
+    },
+    {
+      "name": "6. Invalid / Non-US Location",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"origin\": \"Toronto, ON\",\n  \"destination\": \"Chicago, IL\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Expected HTTP 404 Not Found because Nominatim searches are restricted to the United States."
+      }
+    },
+    {
+      "name": "7. Repeated Request (Cache Hit Test)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"origin\": \"New York, NY\",\n  \"destination\": \"Chicago, IL\",\n  \"corridor_miles\": 10\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Run immediately after Request #2 to verify cache_hit=true, geocoding_api_calls=0, and routing_api_calls=0."
+      }
+    },
+    {
+      "name": "8. No Feasible Fuel Plan (Tiny Corridor on Long Route)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"origin\": \"New York, NY\",\n  \"destination\": \"Los Angeles, CA\",\n  \"corridor_miles\": 0.5\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Expected HTTP 422 Unprocessable Entity when an overly narrow corridor leaves a >500-mile gap between reachable fuel stations."
+      }
+    }
+  ]
+}
