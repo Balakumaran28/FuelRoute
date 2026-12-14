@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import requests
 from django.conf import settings
-from django.db import close_old_connections
+from django.db import close_old_connections, connection
 from django.utils import timezone
 
 from routing.models import FuelStation
@@ -134,13 +134,13 @@ class _NominatimRateLimiter:
         self._last_call = time.monotonic()
 
 
-def _query_nominatim(
+def _query_nominatim_raw(
     query: str,
     *,
     session: requests.Session,
     limiter: _NominatimRateLimiter,
     max_retries: int = 2,
-) -> tuple[float, float] | None:
+) -> dict | None:
     url = getattr(settings, 'NOMINATIM_BASE_URL', 'https://nominatim.openstreetmap.org/search')
     user_agent = getattr(settings, 'NOMINATIM_USER_AGENT', 'FuelRoute/1.0')
     timeout = getattr(settings, 'NOMINATIM_TIMEOUT_SECONDS', 10)
@@ -150,7 +150,7 @@ def _query_nominatim(
         try:
             resp = session.get(
                 url,
-                params={'q': query, 'format': 'json', 'countrycodes': 'us', 'limit': 1},
+                params={'q': query, 'format': 'jsonv2', 'countrycodes': 'us', 'limit': 1},
                 headers={'User-Agent': user_agent},
                 timeout=timeout,
             )
@@ -164,7 +164,7 @@ def _query_nominatim(
             lat = float(data[0]['lat'])
             lon = float(data[0]['lon'])
             if _valid_coords(lat, lon):
-                return (lat, lon)
+                return data[0]
             return None
         except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
             logger.debug("Nominatim attempt %d failed for '%s': %s", attempt + 1, query, exc)
@@ -173,10 +173,75 @@ def _query_nominatim(
     return None
 
 
+_VERIFIED_ADDR_CATEGORIES = {'amenity', 'shop', 'building', 'highway'}
+_VERIFIED_ADDR_TYPES = {
+    'house', 'building', 'road', 'highway', 'motorway_junction',
+    'fuel', 'services', 'amenity', 'shop', 'commercial', 'retail',
+}
+
+
+def _query_nominatim_verified(
+    station: FuelStation,
+    *,
+    session: requests.Session,
+    limiter: _NominatimRateLimiter,
+) -> tuple[float, float, str, str] | None:
+    """
+    Attempt street-address or POI-level Nominatim match.
+    Rejects city/town/county/state centroids.
+    """
+    addr_q = f"{station.address}, {station.city}, {station.state}, USA"
+    d = _query_nominatim_raw(addr_q, session=session, limiter=limiter)
+    if d is not None:
+        cat = str(d.get('category', '')).lower()
+        atype = str(d.get('addresstype', '')).lower()
+        if cat in _VERIFIED_ADDR_CATEGORIES or atype in _VERIFIED_ADDR_TYPES:
+            return (
+                float(d['lat']),
+                float(d['lon']),
+                'nominatim_address',
+                FuelStation.GeocodingPrecision.EXACT_ADDRESS,
+            )
+
+    poi_q = f"{station.truckstop_name}, {station.city}, {station.state}, USA"
+    d = _query_nominatim_raw(poi_q, session=session, limiter=limiter)
+    if d is not None:
+        cat = str(d.get('category', '')).lower()
+        rtype = str(d.get('type', '')).lower()
+        atype = str(d.get('addresstype', '')).lower()
+        if (
+            (cat == 'amenity' and rtype == 'fuel')
+            or (cat == 'highway' and rtype == 'services')
+            or atype in {'fuel', 'services', 'shop', 'building', 'commercial', 'retail'}
+        ):
+            return (
+                float(d['lat']),
+                float(d['lon']),
+                'nominatim_poi',
+                FuelStation.GeocodingPrecision.VERIFIED_POI,
+            )
+
+    return None
+
+
+def _query_nominatim(
+    query: str,
+    *,
+    session: requests.Session,
+    limiter: _NominatimRateLimiter,
+    max_retries: int = 2,
+) -> tuple[float, float] | None:
+    d = _query_nominatim_raw(query, session=session, limiter=limiter, max_retries=max_retries)
+    if d is None:
+        return None
+    return (float(d['lat']), float(d['lon']))
+
+
 def _persist_station_batch(stations: list[FuelStation]) -> None:
     if not stations:
         return
-    close_old_connections()
+    if not connection.in_atomic_block:
+        close_old_connections()
     FuelStation.objects.bulk_update(
         stations,
         [
@@ -184,6 +249,7 @@ def _persist_station_batch(stations: list[FuelStation]) -> None:
             'longitude',
             'geocoding_status',
             'geocoding_source',
+            'geocoding_precision',
             'geocoding_error',
             'geocoded_at',
         ],
@@ -197,6 +263,7 @@ def geocode_stations(
     limit: int | None = None,
     batch_size: int = 100,
     use_nominatim_fallback: bool = True,
+    allow_city_fallback: bool = True,
     nominatim_limit: int | None = None,
     skip_census: bool = False,
     states: list[str] | None = None,
@@ -239,6 +306,7 @@ def geocode_stations(
         else:
             st.geocoding_status = FuelStation.GeocodingStatus.FAILED
             st.geocoding_source = 'validation'
+            st.geocoding_precision = FuelStation.GeocodingPrecision.UNVERIFIED
             st.geocoding_error = f"Non-US state/province: {st.state}"
             st.geocoded_at = now
             non_us_stations.append(st)
@@ -262,6 +330,7 @@ def geocode_stations(
                     st.latitude, st.longitude = coords
                     st.geocoding_status = FuelStation.GeocodingStatus.SUCCESS
                     st.geocoding_source = 'census_geocoder'
+                    st.geocoding_precision = FuelStation.GeocodingPrecision.EXACT_ADDRESS
                     st.geocoding_error = ''
                     st.geocoded_at = timezone.now()
                     updated_chunk.append(st)
@@ -270,6 +339,7 @@ def geocode_stations(
                     if not use_nominatim_fallback:
                         st.geocoding_status = FuelStation.GeocodingStatus.FAILED
                         st.geocoding_source = 'census_geocoder'
+                        st.geocoding_precision = FuelStation.GeocodingPrecision.UNVERIFIED
                         st.geocoding_error = (
                             'No match from US Census Geocoder'
                             if ok
@@ -299,28 +369,48 @@ def geocode_stations(
         batch_save: list[FuelStation] = []
 
         for idx, st in enumerate(targets, start=1):
-            city_key = (st.city.strip().lower(), st.state.strip().upper())
-            if city_key not in city_cache:
-                coords = _query_nominatim(
-                    f"{st.city}, {st.state}, USA",
-                    session=client,
-                    limiter=limiter,
-                )
-                city_cache[city_key] = coords
-            else:
-                coords = city_cache[city_key]
-
-            if coords:
-                st.latitude, st.longitude = coords
+            verified = _query_nominatim_verified(st, session=client, limiter=limiter)
+            if verified is not None:
+                v_lat, v_lon, v_src, v_prec = verified
+                st.latitude, st.longitude = v_lat, v_lon
                 st.geocoding_status = FuelStation.GeocodingStatus.SUCCESS
-                st.geocoding_source = 'nominatim_city'
+                st.geocoding_source = v_src
+                st.geocoding_precision = v_prec
                 st.geocoding_error = ''
                 st.geocoded_at = timezone.now()
                 report.nominatim_matched += 1
+            elif allow_city_fallback:
+                city_key = (st.city.strip().lower(), st.state.strip().upper())
+                if city_key not in city_cache:
+                    coords = _query_nominatim(
+                        f"{st.city}, {st.state}, USA",
+                        session=client,
+                        limiter=limiter,
+                    )
+                    city_cache[city_key] = coords
+                else:
+                    coords = city_cache[city_key]
+
+                if coords:
+                    st.latitude, st.longitude = coords
+                    st.geocoding_status = FuelStation.GeocodingStatus.SUCCESS
+                    st.geocoding_source = 'nominatim_city'
+                    st.geocoding_precision = FuelStation.GeocodingPrecision.CITY_CENTROID
+                    st.geocoding_error = ''
+                    st.geocoded_at = timezone.now()
+                    report.nominatim_matched += 1
+                else:
+                    st.geocoding_status = FuelStation.GeocodingStatus.FAILED
+                    st.geocoding_source = 'nominatim_city'
+                    st.geocoding_precision = FuelStation.GeocodingPrecision.UNVERIFIED
+                    st.geocoding_error = 'No geocoding match from Census or Nominatim'
+                    st.geocoded_at = timezone.now()
+                    report.failed += 1
             else:
                 st.geocoding_status = FuelStation.GeocodingStatus.FAILED
-                st.geocoding_source = 'nominatim_city'
-                st.geocoding_error = 'No geocoding match from Census or Nominatim'
+                st.geocoding_source = 'nominatim_poi'
+                st.geocoding_precision = FuelStation.GeocodingPrecision.UNVERIFIED
+                st.geocoding_error = 'No verified street or POI geocoding match'
                 st.geocoded_at = timezone.now()
                 report.failed += 1
 

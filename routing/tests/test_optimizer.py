@@ -197,3 +197,21 @@ class OptimizerTests(TestCase):
         cands = [_cand(1, 200.0, '3.00'), _cand(2, 750.0, '3.00')]
         with self.assertRaises(InfeasibleRouteError):
             optimize_refueling_stops(cands, 1000.0)
+
+    def test_ny_chicago_equal_cost_stops_prefers_fewer_stops(self):
+        # Regression test: two nearby stations (3.69 miles apart) with equal price
+        # before an expensive downstream station should collapse into 1 stop, not 2,
+        # achieving identical minimum expenditure with fewer stops.
+        cands = [
+            _cand(62790, 10.0, '3.099'),
+            _cand(61308, 20.0, '3.099'),
+            _cand(2196, 420.0, '3.316'),
+        ]
+        total_dist = 790.0
+        stops = optimize_refueling_stops(cands, total_dist)
+        summary = calculate_fuel_summary(total_dist, stops)
+        dp_cost = _independent_dp_min_cost(cands, total_dist)
+
+        self.assertAlmostEqual(float(summary.total_en_route_fuel_cost_usd), dp_cost, places=2)
+        self.assertEqual(len(stops), 2)
+        self.assertEqual([s.opis_truckstop_id for s in stops], [61308, 2196])

@@ -10,6 +10,17 @@ class FuelStation(models.Model):
         SUCCESS = 'success', 'Success'
         FAILED = 'failed', 'Failed'
 
+    class GeocodingPrecision(models.TextChoices):
+        EXACT_ADDRESS = 'exact_address', 'Exact Street Address'
+        VERIFIED_POI = 'verified_poi', 'Verified Station/POI'
+        CITY_CENTROID = 'city_centroid', 'City Centroid (Approximate)'
+        UNVERIFIED = 'unverified', 'Unverified'
+
+    VERIFIED_PRECISIONS = (
+        GeocodingPrecision.EXACT_ADDRESS,
+        GeocodingPrecision.VERIFIED_POI,
+    )
+
     opis_truckstop_id = models.IntegerField(unique=True, db_index=True)
     truckstop_name = models.CharField(max_length=255)
     address = models.CharField(max_length=255)
@@ -27,6 +38,12 @@ class FuelStation(models.Model):
         db_index=True,
     )
     geocoding_source = models.CharField(max_length=50, blank=True, default='')
+    geocoding_precision = models.CharField(
+        max_length=20,
+        choices=GeocodingPrecision.choices,
+        default=GeocodingPrecision.UNVERIFIED,
+        db_index=True,
+    )
     geocoding_error = models.TextField(blank=True, default='')
     geocoded_at = models.DateTimeField(null=True, blank=True)
 

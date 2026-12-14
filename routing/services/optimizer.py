@@ -52,6 +52,56 @@ class SelectedFuelStop:
     fuel_purchased_gallons: float
     fuel_remaining_after_purchase_gallons: float
     stop_cost_usd: Decimal
+    geocoding_precision: str = 'exact_address'
+    geocoding_source: str = 'census_geocoder'
+
+
+def _prune_equal_cost_stops(
+    raw_stops: list[dict],
+    *,
+    mpg: float,
+    tank_capacity_gallons: float,
+    initial_fuel_gallons: float,
+) -> list[dict]:
+    """
+    Remove redundant intermediate stops when doing so is feasible and produces
+    effectively equal total expenditure (<= $0.005 difference, i.e., identical
+    to the nearest cent), preferring fewer stops.
+    """
+    stops = [dict(item) for item in raw_stops]
+    changed = True
+    while changed and len(stops) >= 2:
+        changed = False
+        for i in range(len(stops) - 1):
+            cur = stops[i]
+            nxt = stops[i + 1]
+            prev_pos = stops[i - 1]['station'].route_position_miles if i > 0 else 0.0
+            prev_after = (
+                stops[i - 1]['fuel_after_purchase'] if i > 0 else float(initial_fuel_gallons)
+            )
+            dist_to_nxt = nxt['station'].route_position_miles - prev_pos
+            fuel_at_nxt_without_cur = prev_after - (dist_to_nxt / mpg)
+            if fuel_at_nxt_without_cur < -EPSILON:
+                continue
+
+            needed_after_nxt = nxt['fuel_after_purchase']
+            new_buy_nxt = needed_after_nxt - max(0.0, fuel_at_nxt_without_cur)
+            if new_buy_nxt < -EPSILON or max(0.0, fuel_at_nxt_without_cur) + new_buy_nxt > tank_capacity_gallons + EPSILON:
+                continue
+
+            old_cost = (
+                Decimal(str(cur['fuel_purchased'])) * cur['station'].retail_price
+                + Decimal(str(nxt['fuel_purchased'])) * nxt['station'].retail_price
+            )
+            new_cost = Decimal(str(max(0.0, new_buy_nxt))) * nxt['station'].retail_price
+            if new_cost - old_cost <= Decimal('0.005'):
+                nxt['fuel_on_arrival'] = max(0.0, fuel_at_nxt_without_cur)
+                nxt['fuel_purchased'] = max(0.0, new_buy_nxt)
+                nxt['fuel_after_purchase'] = nxt['fuel_on_arrival'] + nxt['fuel_purchased']
+                stops.pop(i)
+                changed = True
+                break
+    return stops
 
 
 def optimize_refueling_stops(
@@ -214,6 +264,13 @@ def optimize_refueling_stops(
         cur_fuel = max(0.0, cur_fuel - fuel_needed)
         cur_price = stations[best_next].retail_price
 
+    raw_stops = _prune_equal_cost_stops(
+        raw_stops,
+        mpg=mpg,
+        tank_capacity_gallons=tank_capacity_gallons,
+        initial_fuel_gallons=initial_fuel_gallons,
+    )
+
     # Build final SelectedFuelStop list with accurate inter-stop distances and costs
     selected: list[SelectedFuelStop] = []
     prev_stop_pos = 0.0
@@ -247,6 +304,8 @@ def optimize_refueling_stops(
                 fuel_purchased_gallons=purchased,
                 fuel_remaining_after_purchase_gallons=after_purchase,
                 stop_cost_usd=cost,
+                geocoding_precision=st.geocoding_precision,
+                geocoding_source=st.geocoding_source,
             )
         )
         prev_stop_pos = st.route_position_miles

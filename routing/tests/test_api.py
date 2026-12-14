@@ -24,6 +24,7 @@ class RouteOptimizeAPITests(TestCase):
             longitude=-74.0,
             geocoding_status=FuelStation.GeocodingStatus.SUCCESS,
             geocoding_source='census_geocoder',
+            geocoding_precision=FuelStation.GeocodingPrecision.EXACT_ADDRESS,
         )
 
     def _mock_http_get(self, osrm_mode: str = 'ok', nominatim_timeout: bool = False):

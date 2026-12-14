@@ -31,6 +31,8 @@ class CandidateStation:
     retail_price: Decimal
     route_position_miles: float
     lateral_distance_miles: float
+    geocoding_precision: str = FuelStation.GeocodingPrecision.EXACT_ADDRESS
+    geocoding_source: str = 'census_geocoder'
 
 
 def haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -134,6 +136,7 @@ def find_corridor_stations(
         station_list = list(
             FuelStation.objects.filter(
                 geocoding_status=FuelStation.GeocodingStatus.SUCCESS,
+                geocoding_precision__in=FuelStation.VERIFIED_PRECISIONS,
                 state__in=US_STATES,
                 latitude__gte=min_lat,
                 latitude__lte=max_lat,
@@ -149,6 +152,8 @@ def find_corridor_stations(
                 'latitude',
                 'longitude',
                 'retail_price',
+                'geocoding_precision',
+                'geocoding_source',
             )
         )
     else:
@@ -254,6 +259,10 @@ def find_corridor_stations(
                 retail_price=st.retail_price,
                 route_position_miles=route_pos_miles,
                 lateral_distance_miles=lateral_miles,
+                geocoding_precision=getattr(
+                    st, 'geocoding_precision', FuelStation.GeocodingPrecision.EXACT_ADDRESS
+                ),
+                geocoding_source=getattr(st, 'geocoding_source', 'census_geocoder'),
             )
         )
 

@@ -8,11 +8,14 @@ from typing import Any
 
 from django.conf import settings
 
+from routing.models import FuelStation
+from routing.services.exceptions import InfeasibleRouteError
 from routing.services.fuel_calculator import calculate_fuel_summary
-from routing.services.geospatial import find_corridor_stations
+from routing.services.geospatial import find_corridor_stations, route_bounding_box
 from routing.services.nominatim_client import geocode_us_location
 from routing.services.optimizer import optimize_refueling_stops
 from routing.services.osrm_client import fetch_driving_route
+from routing.services.station_geocoder import US_STATES
 
 logger = logging.getLogger(__name__)
 
@@ -71,14 +74,43 @@ def optimize_journey(
 
     # Step 4: Minimum-cost refueling optimization
     t_opt_start = time.perf_counter()
-    selected_stops = optimize_refueling_stops(
-        candidates,
-        route.distance_miles,
-        max_range_miles=max_range,
-        mpg=mpg,
-        tank_capacity_gallons=tank_cap,
-        initial_fuel_gallons=initial_fuel,
-    )
+    try:
+        selected_stops = optimize_refueling_stops(
+            candidates,
+            route.distance_miles,
+            max_range_miles=max_range,
+            mpg=mpg,
+            tank_capacity_gallons=tank_cap,
+            initial_fuel_gallons=initial_fuel,
+        )
+    except InfeasibleRouteError as exc:
+        min_lat, max_lat, min_lon, max_lon = route_bounding_box(route.coordinates, corridor)
+        approx_count = FuelStation.objects.filter(
+            geocoding_status=FuelStation.GeocodingStatus.SUCCESS,
+            geocoding_precision=FuelStation.GeocodingPrecision.CITY_CENTROID,
+            state__in=US_STATES,
+            latitude__gte=min_lat,
+            latitude__lte=max_lat,
+            longitude__gte=min_lon,
+            longitude__lte=max_lon,
+        ).count()
+        unverified_us_count = FuelStation.objects.filter(
+            geocoding_status=FuelStation.GeocodingStatus.FAILED,
+            state__in=US_STATES,
+        ).count()
+        if approx_count > 0 or unverified_us_count > 0:
+            raise InfeasibleRouteError(
+                f"{exc.message} Insufficient verified station data: {approx_count} approximate "
+                f"(city-centroid) corridor stations were excluded for accuracy, and "
+                f"{unverified_us_count} US stations in the dataset lack verified coordinates.",
+                error_code='insufficient_verified_station_data',
+                details={
+                    'verified_candidates': len(candidates),
+                    'excluded_approximate_stations': approx_count,
+                    'unverified_us_stations': unverified_us_count,
+                },
+            ) from exc
+        raise
     optimization_time_ms = round((time.perf_counter() - t_opt_start) * 1000.0, 2)
 
     # Step 5: Fuel conservation & cost summary
@@ -156,11 +188,14 @@ def optimize_journey(
                     stop.fuel_remaining_after_purchase_gallons, 2
                 ),
                 'stop_cost_usd': float(stop.stop_cost_usd),
+                'geocoding_precision': stop.geocoding_precision,
+                'geocoding_source': stop.geocoding_source,
             }
             for stop in selected_stops
         ],
         'optimization': {
             'algorithm': 'minimum_cost_refueling',
+            'verified_precision_only': True,
             'candidate_stations': len(candidates),
             'selected_stations': len(selected_stops),
             'corridor_miles': corridor,

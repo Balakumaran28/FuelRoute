@@ -47,6 +47,11 @@ class Command(BaseCommand):
             default=None,
             help='Comma-separated 2-letter state codes to filter (e.g. PA,OH,CA).',
         )
+        parser.add_argument(
+            '--verified-only',
+            action='store_true',
+            help='Reject city-centroid fallbacks; only persist street-address or POI matches.',
+        )
 
     def handle(self, *args, **options):
         states = options['states'].split(',') if options['states'] else None
@@ -55,6 +60,7 @@ class Command(BaseCommand):
             limit=options['limit'],
             batch_size=options['batch_size'],
             use_nominatim_fallback=not options['no_nominatim'],
+            allow_city_fallback=not options['verified_only'],
             nominatim_limit=options['nominatim_limit'],
             skip_census=options['nominatim_only'],
             states=states,

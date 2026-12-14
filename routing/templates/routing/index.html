@@ -467,15 +467,22 @@
         li.innerHTML = '<strong>No refueling stops required.</strong><div class="stop-meta">Destination is reachable using the initial 50-gallon tank.</div>';
         stopListEl.appendChild(li);
       } else {
+        const precisionLabel = (p) => {
+          if (p === 'exact_address') return 'Exact Street Address';
+          if (p === 'verified_poi') return 'Verified Station (OSM POI)';
+          return 'Unverified';
+        };
         data.fuel_stops.forEach((stop) => {
           const marker = L.marker([stop.latitude, stop.longitude], {
             icon: createFuelIcon(stop.sequence)
           }).addTo(routeLayerGroup);
 
+          const pLabel = precisionLabel(stop.geocoding_precision);
           marker.bindPopup(`
             <strong>#${stop.sequence}: ${stop.station_name}</strong><br/>
             ${stop.address}<br/>
             ${stop.city}, ${stop.state} (ID: ${stop.station_id})<br/>
+            <small style="color:#475569;">Location Precision: ${pLabel}</small><br/>
             <hr style="margin:6px 0;border:none;border-top:1px solid #e2e8f0;"/>
             <strong>Price:</strong> $${stop.retail_price_per_gallon.toFixed(3)} / gal<br/>
             <strong>Route Mile:</strong> ${stop.distance_from_origin_miles.toFixed(1)} mi (offset ${stop.lateral_distance_miles.toFixed(2)} mi)<br/>
@@ -495,6 +502,7 @@
             <div class="stop-meta">
               ${stop.city}, ${stop.state} &bull; Mile ${stop.distance_from_origin_miles.toFixed(1)} &bull;
               $${stop.retail_price_per_gallon.toFixed(3)}/gal &bull; +${stop.fuel_purchased_gallons.toFixed(2)} gal
+              <br/><span>${pLabel}</span>
             </div>
           `;
           li.addEventListener('click', () => {

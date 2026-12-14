@@ -31,6 +31,7 @@ class GeospatialTests(TestCase):
             longitude=lon,
             geocoding_status=FuelStation.GeocodingStatus.SUCCESS,
             geocoding_source='test',
+            geocoding_precision=FuelStation.GeocodingPrecision.EXACT_ADDRESS,
         )
 
     def test_cumulative_distances_haversine(self):
@@ -113,8 +114,41 @@ class GeospatialTests(TestCase):
             longitude=-78.0,
             geocoding_status=FuelStation.GeocodingStatus.SUCCESS,
             geocoding_source='test',
+            geocoding_precision=FuelStation.GeocodingPrecision.EXACT_ADDRESS,
         )
         candidates = find_corridor_stations(self.route_coords, corridor_miles=10.0)
         ids = [c.opis_truckstop_id for c in candidates]
         self.assertIn(9992, ids)
         self.assertNotIn(9991, ids)
+
+    def test_city_centroid_and_unverified_stations_excluded_from_corridor_query(self):
+        FuelStation.objects.create(
+            opis_truckstop_id=9993,
+            truckstop_name='CENTROID STOP',
+            address='I-80',
+            city='Test',
+            state='PA',
+            retail_price=Decimal('2.99'),
+            latitude=40.0,
+            longitude=-78.0,
+            geocoding_status=FuelStation.GeocodingStatus.SUCCESS,
+            geocoding_source='nominatim_city',
+            geocoding_precision=FuelStation.GeocodingPrecision.CITY_CENTROID,
+        )
+        FuelStation.objects.create(
+            opis_truckstop_id=9994,
+            truckstop_name='VERIFIED POI STOP',
+            address='I-80',
+            city='Test',
+            state='PA',
+            retail_price=Decimal('3.50'),
+            latitude=40.0,
+            longitude=-78.0,
+            geocoding_status=FuelStation.GeocodingStatus.SUCCESS,
+            geocoding_source='nominatim_poi',
+            geocoding_precision=FuelStation.GeocodingPrecision.VERIFIED_POI,
+        )
+        candidates = find_corridor_stations(self.route_coords, corridor_miles=10.0)
+        ids = [c.opis_truckstop_id for c in candidates]
+        self.assertIn(9994, ids)
+        self.assertNotIn(9993, ids)
