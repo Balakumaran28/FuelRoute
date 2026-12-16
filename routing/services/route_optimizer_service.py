@@ -20,6 +20,20 @@ from routing.services.station_geocoder import US_STATES
 logger = logging.getLogger(__name__)
 
 
+def _simplify_geojson_geometry(geometry: dict[str, Any], max_points: int = 900) -> dict[str, Any]:
+    coords = geometry.get('coordinates') or []
+    n = len(coords)
+    if n <= max_points:
+        return geometry
+    step = (n - 1) / float(max_points - 1)
+    sampled = [coords[int(round(i * step))] for i in range(max_points - 1)]
+    sampled.append(coords[-1])
+    return {
+        'type': geometry.get('type', 'LineString'),
+        'coordinates': sampled,
+    }
+
+
 def optimize_journey(
     origin_query: str,
     destination_query: str,
@@ -148,7 +162,7 @@ def optimize_journey(
             },
             'distance_miles': round(route.distance_miles, 2),
             'duration_minutes': round(route.duration_minutes, 1),
-            'geometry': route.geometry,
+            'geometry': _simplify_geojson_geometry(route.geometry),
         },
         'vehicle': {
             'max_range_miles': int(max_range),

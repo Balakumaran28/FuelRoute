@@ -237,6 +237,59 @@
       margin-top: 8px;
     }
 
+    .autocomplete-wrap {
+      position: relative;
+    }
+
+    .suggestions-list {
+      display: none;
+      position: absolute;
+      top: 100%;
+      left: 0;
+      right: 0;
+      z-index: 1000;
+      margin: 4px 0 0 0;
+      padding: 4px 0;
+      list-style: none;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+      max-height: 220px;
+      overflow-y: auto;
+    }
+
+    .suggestion-item {
+      padding: 8px 11px;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+
+    .suggestion-item:hover,
+    .suggestion-item.active {
+      background: #eff6ff;
+      color: var(--primary);
+    }
+
+    .truck-controls {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .truck-btn {
+      flex: 1;
+      padding: 7px 10px;
+      font-size: 0.82rem;
+      background: #f1f5f9;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .truck-btn:hover:not(:disabled) {
+      background: #e2e8f0;
+    }
+
     #map {
       width: 100%;
       height: 100%;
@@ -267,13 +320,15 @@
   <div class="layout">
     <aside class="sidebar">
       <form id="route-form">
-        <div class="form-group">
+        <div class="form-group autocomplete-wrap">
           <label for="origin">Origin (US City/Address)</label>
-          <input id="origin" name="origin" type="text" placeholder="e.g., New York, NY" required maxlength="250" />
+          <input id="origin" name="origin" type="text" placeholder="e.g., New York, NY" required maxlength="250" autocomplete="off" />
+          <ul id="origin-suggestions" class="suggestions-list"></ul>
         </div>
-        <div class="form-group">
+        <div class="form-group autocomplete-wrap">
           <label for="destination">Destination (US City/Address)</label>
-          <input id="destination" name="destination" type="text" placeholder="e.g., Chicago, IL" required maxlength="250" />
+          <input id="destination" name="destination" type="text" placeholder="e.g., Chicago, IL" required maxlength="250" autocomplete="off" />
+          <ul id="destination-suggestions" class="suggestions-list"></ul>
         </div>
         <div class="form-group">
           <label for="corridor_miles">Corridor Width (miles)</label>
@@ -314,6 +369,10 @@
           </div>
         </div>
         <div class="note" id="m-perf"></div>
+        <div class="truck-controls">
+          <button type="button" id="truck-toggle-btn" class="truck-btn">Pause Truck</button>
+          <button type="button" id="truck-replay-btn" class="truck-btn">Replay Route</button>
+        </div>
       </section>
 
       <section id="stops-section" class="stops-section">
@@ -335,23 +394,247 @@
     crossorigin=""
   ></script>
   <script>
-    const map = L.map('map').setView([39.8283, -98.5795], 4);
-    const osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    const map = L.map('map', { preferCanvas: true }).setView([39.8283, -98.5795], 4);
+    const primaryLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
       maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+      subdomains: 'abcd',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
     });
     let fallbackActivated = false;
-    osmLayer.on('tileerror', () => {
+    primaryLayer.on('tileerror', () => {
       if (fallbackActivated) return;
       fallbackActivated = true;
-      map.removeLayer(osmLayer);
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+      map.removeLayer(primaryLayer);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
-        subdomains: 'abcd',
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
       }).addTo(map);
     });
-    osmLayer.addTo(map);
+    primaryLayer.addTo(map);
+
+    const suggestCache = new Map();
+    function attachAutocomplete(inputId, listId) {
+      const input = document.getElementById(inputId);
+      const list = document.getElementById(listId);
+      let timer = null;
+      let activeIdx = -1;
+      let items = [];
+
+      function hide() {
+        list.style.display = 'none';
+        list.innerHTML = '';
+        activeIdx = -1;
+        items = [];
+      }
+
+      function selectItem(val) {
+        input.value = val;
+        hide();
+      }
+
+      function render(suggestions) {
+        items = suggestions || [];
+        activeIdx = -1;
+        if (!items.length) {
+          hide();
+          return;
+        }
+        list.innerHTML = '';
+        items.forEach((txt, idx) => {
+          const li = document.createElement('li');
+          li.className = 'suggestion-item';
+          li.textContent = txt;
+          li.addEventListener('mousedown', (ev) => {
+            ev.preventDefault();
+            selectItem(txt);
+          });
+          list.appendChild(li);
+        });
+        list.style.display = 'block';
+      }
+
+      async function fetchSuggestions(q) {
+        const key = q.trim().toLowerCase();
+        if (suggestCache.has(key)) {
+          render(suggestCache.get(key));
+          return;
+        }
+        try {
+          const r = await fetch(`/api/v1/locations/suggest/?q=${encodeURIComponent(q)}`);
+          if (!r.ok) return;
+          const d = await r.json();
+          const sug = d.suggestions || [];
+          suggestCache.set(key, sug);
+          if (document.activeElement === input) render(sug);
+        } catch (_) {}
+      }
+
+      input.addEventListener('focus', () => {
+        fetchSuggestions(input.value);
+      });
+
+      input.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => fetchSuggestions(input.value), 140);
+      });
+
+      input.addEventListener('keydown', (ev) => {
+        if (list.style.display !== 'block' || !items.length) return;
+        const els = list.querySelectorAll('.suggestion-item');
+        if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          activeIdx = (activeIdx + 1) % items.length;
+        } else if (ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          activeIdx = (activeIdx - 1 + items.length) % items.length;
+        } else if (ev.key === 'Enter' && activeIdx >= 0) {
+          ev.preventDefault();
+          selectItem(items[activeIdx]);
+          return;
+        } else if (ev.key === 'Escape') {
+          hide();
+          return;
+        } else {
+          return;
+        }
+        els.forEach((el, i) => el.classList.toggle('active', i === activeIdx));
+      });
+
+      input.addEventListener('blur', () => setTimeout(hide, 120));
+    }
+
+    attachAutocomplete('origin', 'origin-suggestions');
+    attachAutocomplete('destination', 'destination-suggestions');
+
+    let truckAnimFrame = null;
+    let truckMarker = null;
+    let truckCoords = [];
+    let truckProgress = 0;
+    let truckPaused = false;
+    let truckLastTs = null;
+    const TRUCK_DURATION_MS = 9000;
+
+    function buildTruckIcon(facingLeft) {
+      const flip = facingLeft ? 'transform:scaleX(-1);' : '';
+      return L.divIcon({
+        className: 'custom-pin',
+        html: `<div style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.45));${flip}">
+          <svg viewBox="0 0 64 40" width="32" height="20" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="6" width="38" height="22" rx="3" fill="#1d4ed8" stroke="#ffffff" stroke-width="2"/>
+            <path d="M40 12h12l8 8v8H40V12z" fill="#f59e0b" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+            <rect x="44" y="15" width="7" height="5" rx="1" fill="#e0f2fe"/>
+            <circle cx="14" cy="31" r="5" fill="#0f172a" stroke="#ffffff" stroke-width="2"/>
+            <circle cx="30" cy="31" r="5" fill="#0f172a" stroke="#ffffff" stroke-width="2"/>
+            <circle cx="51" cy="31" r="5" fill="#0f172a" stroke="#ffffff" stroke-width="2"/>
+          </svg>
+        </div>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17]
+      });
+    }
+
+    function stopTruckAnimation() {
+      if (truckAnimFrame !== null) {
+        cancelAnimationFrame(truckAnimFrame);
+        truckAnimFrame = null;
+      }
+      truckLastTs = null;
+    }
+
+    function startTruckAnimation(geoCoords) {
+      stopTruckAnimation();
+      if (!geoCoords || geoCoords.length < 2) return;
+      truckCoords = geoCoords.map((c) => [c[1], c[0]]);
+      truckProgress = 0;
+      truckPaused = false;
+      document.getElementById('truck-toggle-btn').textContent = 'Pause Truck';
+
+      if (truckMarker) {
+        routeLayerGroup.removeLayer(truckMarker);
+      }
+      const startPt = truckCoords[0];
+      const nextPt = truckCoords[1];
+      truckMarker = L.marker(startPt, {
+        icon: buildTruckIcon(nextPt[1] < startPt[1]),
+        zIndexOffset: 900
+      }).bindPopup('<strong>FuelRoute Truck</strong><br/>En route from Origin to Destination').addTo(routeLayerGroup);
+
+      let lastFacingLeft = nextPt[1] < startPt[1];
+      function step(ts) {
+        if (truckPaused) {
+          truckLastTs = null;
+          return;
+        }
+        if (truckLastTs === null) truckLastTs = ts;
+        const dt = ts - truckLastTs;
+        truckLastTs = ts;
+        truckProgress = Math.min(1, truckProgress + dt / TRUCK_DURATION_MS);
+
+        const maxIdx = truckCoords.length - 1;
+        const exact = truckProgress * maxIdx;
+        const idx = Math.min(maxIdx - 1, Math.floor(exact));
+        const frac = exact - idx;
+        const p1 = truckCoords[idx];
+        const p2 = truckCoords[idx + 1];
+        const lat = p1[0] + (p2[0] - p1[0]) * frac;
+        const lon = p1[1] + (p2[1] - p1[1]) * frac;
+        truckMarker.setLatLng([lat, lon]);
+
+        if (Math.abs(p2[1] - p1[1]) > 1e-5) {
+          const facingLeft = p2[1] < p1[1];
+          if (facingLeft !== lastFacingLeft) {
+            lastFacingLeft = facingLeft;
+            truckMarker.setIcon(buildTruckIcon(facingLeft));
+          }
+        }
+
+        if (truckProgress < 1) {
+          truckAnimFrame = requestAnimationFrame(step);
+        } else {
+          truckAnimFrame = null;
+          document.getElementById('truck-toggle-btn').textContent = 'Finished';
+        }
+      }
+      truckAnimFrame = requestAnimationFrame(step);
+    }
+
+    document.getElementById('truck-toggle-btn').addEventListener('click', () => {
+      if (!truckCoords.length) return;
+      if (truckProgress >= 1) {
+        startTruckAnimation(truckCoords.map((p) => [p[1], p[0]]));
+        return;
+      }
+      truckPaused = !truckPaused;
+      document.getElementById('truck-toggle-btn').textContent = truckPaused ? 'Resume Truck' : 'Pause Truck';
+      if (!truckPaused) {
+        truckLastTs = null;
+        truckAnimFrame = requestAnimationFrame(function resume(ts) {
+          if (truckPaused) return;
+          if (truckLastTs === null) truckLastTs = ts;
+          const dt = ts - truckLastTs;
+          truckLastTs = ts;
+          truckProgress = Math.min(1, truckProgress + dt / TRUCK_DURATION_MS);
+          const maxIdx = truckCoords.length - 1;
+          const exact = truckProgress * maxIdx;
+          const idx = Math.min(maxIdx - 1, Math.floor(exact));
+          const frac = exact - idx;
+          const p1 = truckCoords[idx];
+          const p2 = truckCoords[idx + 1];
+          truckMarker.setLatLng([p1[0] + (p2[0] - p1[0]) * frac, p1[1] + (p2[1] - p1[1]) * frac]);
+          if (truckProgress < 1) {
+            truckAnimFrame = requestAnimationFrame(resume);
+          } else {
+            truckAnimFrame = null;
+            document.getElementById('truck-toggle-btn').textContent = 'Finished';
+          }
+        });
+      }
+    });
+
+    document.getElementById('truck-replay-btn').addEventListener('click', () => {
+      if (!truckCoords.length) return;
+      startTruckAnimation(truckCoords.map((p) => [p[1], p[0]]));
+    });
 
     const routeLayerGroup = L.layerGroup().addTo(map);
 
@@ -527,6 +810,7 @@
 
       stopsSectionEl.style.display = 'block';
       map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
+      startTruckAnimation(data.route.geometry.coordinates);
     }
   </script>
 </body>

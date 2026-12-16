@@ -180,3 +180,8 @@ class RouteOptimizeAPITests(TestCase):
         page = self.client.get('/')
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'leaflet')
+        self.assertContains(page, 'truck-replay-btn')
+
+        sug = self.client.get('/api/v1/locations/suggest/?q=chi')
+        self.assertEqual(sug.status_code, 200)
+        self.assertIn('Chicago, IL', sug.json()['suggestions'])
